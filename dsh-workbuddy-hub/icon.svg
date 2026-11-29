@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none" role="img" aria-label="WorkBuddy hub: one gateway feeding several account lanes">
+  <path d="M12.6 18h5.2M17.8 18l5-5.6M17.8 18l5 5.6M17.8 18h5.4" stroke="#4f46e5" stroke-width="2.4" stroke-linecap="round"/>
+  <circle cx="9.6" cy="18" r="3.4" fill="#4f46e5"/>
+  <circle cx="9.6" cy="18" r="1.25" fill="#ffffff"/>
+  <circle cx="25.4" cy="10.9" r="2.7" fill="#6366f1"/>
+  <circle cx="25.4" cy="18" r="2.7" fill="#4f46e5"/>
+  <circle cx="25.4" cy="25.1" r="2.7" fill="#6366f1"/>
+</svg>

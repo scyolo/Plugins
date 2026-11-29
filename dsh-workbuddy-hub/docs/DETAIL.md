@@ -1,0 +1,1 @@
+![The "WorkBuddy hub" left-sidebar console: a header with gateway state pills, a seven-tab strip (overview, gateway, accounts, usage, automation, settings, logs), account rows with realm and state chips, a credit total, and a request list](preview.svg)

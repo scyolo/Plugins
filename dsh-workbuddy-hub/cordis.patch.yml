@@ -1,0 +1,6 @@
+# dsh-workbuddy-hub: adds one left-sidebar entry ("WorkBuddy 中枢") with its central panel,
+# backed by one Host row that proxies the local workbuddy2api-hub gateway HTTP API.
+# It inserts only its own row; it never edits or overrides another plugin's row.
+- insert:
+    - id: dsh-workbuddy-hub
+      name: dsh-workbuddy-hub

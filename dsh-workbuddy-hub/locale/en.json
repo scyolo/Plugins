@@ -1,0 +1,14 @@
+{
+  "meta": {
+    "title": "WorkBuddy hub",
+    "description": "A left-sidebar console for the local workbuddy2api-hub gateway, in seven modules: Overview (gateway health, credit balance, today's usage, scheduler, outbound TLS), Gateway (exit-realm switch, outbound TLS fingerprint, pricing service, model aliases, proxy exit slots, ready-model distribution), Accounts (the multi-account pool with realm/state/pool filters, bulk enable/disable/test/refresh-credits, and per-account test and check-in), Usage (token and credit totals, 24-hour token and request distribution, per-account aggregation, and a pageable, filterable request list), Automation (scheduler toggle and manual run, bulk check-in and daily task runs, growth-task progress, release update check), Settings (plugin connection and gateway process start/stop, the gateway's statistics timezone and model-alias switch, a read-only API key list), and Logs (level and keyword search, auto refresh, clear). The panel password stays in the local DSH Host, which exchanges it for a gateway session token, so browser scripts never see it. The gateway runs as its own process and this plugin proxies only its management API, never the OpenAI data plane (/v1/chat and friends).",
+    "detail": "docs/DETAIL.md"
+  },
+  "nav": {
+    "workbuddy": "WorkBuddy hub"
+  },
+  "panel": {
+    "title": "WorkBuddy hub",
+    "subtitle": "Console for the local workbuddy2api-hub gateway"
+  }
+}

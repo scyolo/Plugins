@@ -1,0 +1,1 @@
+![A「WorkBuddy 中枢」left-sidebar console: a header with gateway state pills, a seven-tab strip (总览 网关 账号 用量 自动化 设置 日志), account rows carrying realm/state chips, a credit total, and a request list](preview.svg)
