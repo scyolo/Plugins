@@ -1,0 +1,6 @@
+# dsh-codearts-hub: adds one LLM provider route ("codeart"), one Settings page and one
+# left-sidebar entry ("CodeArts 中枢") with its central panel.
+# It inserts only its own row; it never edits or overrides another plugin's row.
+- insert:
+    - id: llm-codearts-hub
+      name: dsh-codearts-hub

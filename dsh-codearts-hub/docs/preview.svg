@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="300" viewBox="0 0 640 300" role="img" aria-label="CodeArts 中枢 preview: a left sidebar rail beside an account, usage and automation dashboard">
+  <defs>
+    <linearGradient id="ca-warm" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FB923C"/>
+      <stop offset="1" stop-color="#C2410C"/>
+    </linearGradient>
+    <linearGradient id="ca-amber" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#F59E0B"/>
+      <stop offset="1" stop-color="#FCD34D"/>
+    </linearGradient>
+    <linearGradient id="ca-rose" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#E11D48"/>
+      <stop offset="1" stop-color="#FB7185"/>
+    </linearGradient>
+    <linearGradient id="ca-teal" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#0F766E"/>
+      <stop offset="1" stop-color="#2DD4BF"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Left rail: the plugin's own entry is the highlighted fourth icon. -->
+  <rect x="22" y="26" width="58" height="248" rx="17" fill="#C2410C" opacity="0.10"/>
+  <rect x="22" y="26" width="58" height="248" rx="17" fill="none" stroke="#C2410C" stroke-opacity="0.38" stroke-width="1.5"/>
+  <circle cx="51" cy="56" r="7" fill="#9A3412" opacity="0.45"/>
+  <rect x="43" y="84" width="16" height="16" rx="5" fill="#9A3412" opacity="0.32"/>
+  <rect x="43" y="116" width="16" height="16" rx="5" fill="#9A3412" opacity="0.32"/>
+  <rect x="38" y="144" width="26" height="26" rx="8" fill="url(#ca-warm)"/>
+  <path d="M45.5 152.5l4.5 4.5-4.5 4.5" fill="none" stroke="#FFF7ED" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="43" y="186" width="16" height="16" rx="5" fill="#9A3412" opacity="0.32"/>
+  <rect x="43" y="218" width="16" height="16" rx="5" fill="#9A3412" opacity="0.32"/>
+  <circle cx="51" cy="256" r="7" fill="#9A3412" opacity="0.32"/>
+
+  <!-- Main panel -->
+  <rect x="96" y="26" width="522" height="248" rx="17" fill="#F59E0B" opacity="0.06"/>
+  <rect x="96" y="26" width="522" height="248" rx="17" fill="none" stroke="#D97706" stroke-opacity="0.34" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <rect x="118" y="46" width="168" height="15" rx="7.5" fill="#C2410C" opacity="0.62"/>
+  <rect x="118" y="68" width="236" height="9" rx="4.5" fill="#9A3412" opacity="0.26"/>
+  <rect x="520" y="46" width="74" height="24" rx="12" fill="#C2410C" opacity="0.16"/>
+  <rect x="532" y="55" width="50" height="7" rx="3.5" fill="#C2410C" opacity="0.55"/>
+
+  <!-- Stat tiles -->
+  <g>
+    <rect x="118" y="92" width="120" height="56" rx="11" fill="#C2410C" opacity="0.10"/>
+    <rect x="118" y="92" width="4" height="56" rx="2" fill="#C2410C" opacity="0.75"/>
+    <rect x="132" y="104" width="52" height="8" rx="4" fill="#9A3412" opacity="0.30"/>
+    <rect x="132" y="120" width="76" height="15" rx="7" fill="#9A3412" opacity="0.62"/>
+
+    <rect x="248" y="92" width="120" height="56" rx="11" fill="#0F766E" opacity="0.09"/>
+    <rect x="248" y="92" width="4" height="56" rx="2" fill="#0F766E" opacity="0.62"/>
+    <rect x="262" y="104" width="58" height="8" rx="4" fill="#0F766E" opacity="0.30"/>
+    <rect x="262" y="120" width="70" height="15" rx="7" fill="#0F766E" opacity="0.55"/>
+
+    <rect x="378" y="92" width="120" height="56" rx="11" fill="#D97706" opacity="0.12"/>
+    <rect x="378" y="92" width="4" height="56" rx="2" fill="#D97706" opacity="0.72"/>
+    <rect x="392" y="104" width="46" height="8" rx="4" fill="#9A3412" opacity="0.30"/>
+    <rect x="392" y="120" width="80" height="15" rx="7" fill="#9A3412" opacity="0.55"/>
+  </g>
+
+  <!-- Update card -->
+  <rect x="512" y="92" width="84" height="132" rx="11" fill="#E11D48" opacity="0.08"/>
+  <rect x="512" y="92" width="84" height="132" rx="11" fill="none" stroke="#E11D48" stroke-opacity="0.30" stroke-width="1.2"/>
+  <rect x="526" y="106" width="56" height="8" rx="4" fill="#9A3412" opacity="0.30"/>
+  <rect x="526" y="124" width="34" height="18" rx="6" fill="#9A3412" opacity="0.55"/>
+  <path d="M566 133h12" stroke="#C2410C" stroke-width="2" stroke-linecap="round"/>
+  <path d="M573 128l5 5-5 5" fill="none" stroke="#C2410C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="526" y="154" width="56" height="10" rx="5" fill="url(#ca-rose)" opacity="0.75"/>
+  <rect x="526" y="174" width="46" height="8" rx="4" fill="#9A3412" opacity="0.26"/>
+  <rect x="526" y="190" width="56" height="18" rx="9" fill="#C2410C" opacity="0.16"/>
+  <rect x="536" y="196" width="36" height="6" rx="3" fill="#C2410C" opacity="0.55"/>
+
+  <!-- Account rows -->
+  <g>
+    <rect x="118" y="160" width="378" height="34" rx="9" fill="#FFFFFF" opacity="0.35"/>
+    <rect x="118" y="160" width="378" height="34" rx="9" fill="none" stroke="#D97706" stroke-opacity="0.22" stroke-width="1"/>
+    <circle cx="136" cy="177" r="9" fill="url(#ca-amber)" opacity="0.85"/>
+    <rect x="154" y="169" width="92" height="8" rx="4" fill="#9A3412" opacity="0.50"/>
+    <rect x="154" y="182" width="62" height="6" rx="3" fill="#9A3412" opacity="0.24"/>
+    <rect x="428" y="169" width="52" height="16" rx="8" fill="#0F766E" opacity="0.16"/>
+    <rect x="438" y="174" width="32" height="6" rx="3" fill="#0F766E" opacity="0.55"/>
+
+    <rect x="118" y="200" width="378" height="34" rx="9" fill="#FFFFFF" opacity="0.28"/>
+    <rect x="118" y="200" width="378" height="34" rx="9" fill="none" stroke="#D97706" stroke-opacity="0.18" stroke-width="1"/>
+    <circle cx="136" cy="217" r="9" fill="url(#ca-warm)" opacity="0.75"/>
+    <rect x="154" y="209" width="112" height="8" rx="4" fill="#9A3412" opacity="0.50"/>
+    <rect x="154" y="222" width="74" height="6" rx="3" fill="#9A3412" opacity="0.24"/>
+    <rect x="428" y="209" width="52" height="16" rx="8" fill="#D97706" opacity="0.16"/>
+    <rect x="438" y="214" width="32" height="6" rx="3" fill="#D97706" opacity="0.55"/>
+
+    <rect x="118" y="240" width="378" height="22" rx="7" fill="#FFFFFF" opacity="0.22"/>
+    <circle cx="132" cy="251" r="6" fill="#9A3412" opacity="0.32"/>
+    <rect x="146" y="247" width="84" height="7" rx="3.5" fill="#9A3412" opacity="0.34"/>
+    <rect x="452" y="245" width="28" height="12" rx="6" fill="#9A3412" opacity="0.16"/>
+  </g>
+</svg>

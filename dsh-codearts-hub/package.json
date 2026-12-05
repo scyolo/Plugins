@@ -1,0 +1,52 @@
+{
+  "name": "dsh-codearts-hub",
+  "version": "0.4.0",
+  "private": true,
+  "type": "module",
+  "description": "CodeArts hub for DeepSeek Harness: a left-sidebar console for Huawei Cloud CodeArts accounts \u2014 credential lifetime, automatic renewal, usage, model routing and scheduled jobs.",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "bin": {
+    "dsh-codearts-hub": "./bin/cli.js"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "lib",
+    "bin",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "README.md"
+  ],
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "codearts",
+    "huaweicloud",
+    "account-pool",
+    "credential-renewal",
+    "usage",
+    "automation",
+    "update-check"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-settings-plugins",
+        "@deepseek-ai/dsh-client-locale"
+      ]
+    }
+  }
+}

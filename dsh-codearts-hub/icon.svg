@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none" role="img" aria-label="CodeArts 中枢账号池：配额与保活">
+  <path d="M7 18a11 11 0 0 1 22 0" stroke="#C2410C" stroke-width="3.6" stroke-linecap="round"/>
+  <path d="M29 18a11 11 0 0 1-22 0" stroke="#D97706" stroke-width="3.6" stroke-linecap="round"/>
+  <path d="M25.55 16.4h6.9L29 22.3z" fill="#C2410C"/>
+  <path d="M10.45 19.6h-6.9L7 13.7z" fill="#D97706"/>
+  <circle cx="18" cy="18" r="3.1" fill="#9A3412"/>
+</svg>

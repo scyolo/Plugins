@@ -1,0 +1,8 @@
+{
+  "version": "0.3.0",
+  "tag": "v0.3.0",
+  "url": "https://github.com/your-org/dsh-codearts-hub/releases/tag/v0.3.0",
+  "publishedAt": "2026-11-20T00:00:00Z",
+  "channel": "stable",
+  "notes": "更新说明写在这里。\n\n- 新增：……\n- 修复：……"
+}

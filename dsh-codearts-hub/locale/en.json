@@ -1,0 +1,14 @@
+{
+  "meta": {
+    "title": "CodeArts hub",
+    "description": "A left-sidebar console for Huawei Cloud CodeArts inside DeepSeek Harness: an account pool with enable/weight/group/note/auto-renew controls, credential lifetime and renewal, model discovery and routing, local usage, automation jobs (renewal, check-in, catalog refresh, health sweep, ledger cleanup) and update checks with a configurable release source.",
+    "detail": "docs/DETAIL.md"
+  },
+  "nav": {
+    "codearts": "CodeArts hub"
+  },
+  "card": {
+    "title": "CodeArts hub",
+    "subtitle": "Account pool · lifetime and renewal · usage"
+  }
+}

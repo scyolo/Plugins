@@ -1,0 +1,14 @@
+{
+  "meta": {
+    "title": "CodeArts 中枢",
+    "description": "DSH 左侧栏的华为云 CodeArts 控制台：可管理的账号池（启用/权重/分组/备注/自动续期）、账号使用期限与凭证保活、模型发现与路由、本机用量、自动化任务（续期、签到、目录刷新、巡检、账本清理）以及可配置发布源的更新检查。",
+    "detail": "docs/DETAIL.zh.md"
+  },
+  "nav": {
+    "codearts": "CodeArts 中枢"
+  },
+  "card": {
+    "title": "CodeArts 中枢",
+    "subtitle": "账号池 · 使用期限与保活 · 用量"
+  }
+}
