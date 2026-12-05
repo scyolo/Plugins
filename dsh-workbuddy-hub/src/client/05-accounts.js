@@ -212,6 +212,17 @@ function AccountTableRow(props) {
             title: '编辑分组',
             onClick: () => p.onEdit(a, 'group'),
           }, `+ 分组`),
+          // 保留积分覆盖 only exists on gateway 2.4.2+; an older build rejects the
+          // field with "nothing to update", so the link is hidden rather than shown
+          // broken.
+          p.supportsReserveOverride !== false
+            ? h('button', {
+                type: 'button',
+                className: 'wbx-link-btn',
+                title: '编辑保留积分覆盖（留空继承全局）',
+                onClick: () => p.onEdit(a, 'reserve'),
+              }, `保留 ${num(a.reserveCreditsOverride) >= 0 && str(a.reserveCreditsOverride) !== '' ? fmtInt(a.reserveCreditsOverride) : '继承'}`)
+            : null,
           str(a.note) ? h('span', { className: 'wbx-acct-note', title: str(a.note) }, str(a.note)) : null,
           str(a.group) ? h('span', { className: 'wbx-acct-note', title: str(a.group) }, str(a.group)) : null,
         ),
@@ -463,9 +474,23 @@ function AccountsModule(props) {
   const proxySlots = useLoader(async () => (await gwData('/proxy/slots')).payload, [], pollMs * 6)
   const realmInfo = useLoader(async () => (await gwData('/realm')).payload, [], pollMs * 6)
   const usageByAccount = useLoader(async () => (await gwData('/usage/by-account')).payload, [], pollMs * 4)
+  // Key whitelists decide whether an account can be dispatched at all, so the
+  // dispatch diagnosis needs them alongside the pool.
+  const keySettings = useLoader(async () => (await gwData('/settings')).payload, [], pollMs * 4)
 
   const allRows = arr(accounts.data && accounts.data.accounts)
   const slotRows = arr(proxySlots.data && proxySlots.data.slots)
+
+  // `reserveCreditsOverride` was added in gateway v2.4.2. The panel is a client for
+  // whichever build is running, so a feature that needs a newer route must check the
+  // version rather than assume it. Comparing numerically keeps 2.10 > 2.9 correct.
+  const gatewayVersion = str(obj(props).gatewayVersion)
+  const gatewaySupportsReserveOverride = (() => {
+    const parse = text => str(text).replace(/^v/i, '').split('.').map(part => num(part) || 0)
+    const [aMajor, aMinor] = parse(gatewayVersion)
+    if (!aMajor) return true // unknown build: let the call decide, a 400 is harmless
+    return aMajor > 2 || (aMajor === 2 && aMinor >= 4)
+  })()
 
   const usageMap = React.useMemo(() => {
     const map = new Map()
@@ -882,8 +907,18 @@ function AccountsModule(props) {
                         { uid: str(obj(account).uid), tasksEnabled: obj(account).tasksEnabled !== true },
                         `${str(obj(account).uid)}:tasks`,
                       ),
-                      onEdit: (account, field) => setEditing({ kind: 'field', field, account }),
+                      onEdit: (account, field) => setEditing({
+                        // 保留积分 goes through its own kind so the dialog can treat an
+                        // empty box as "inherit" rather than as the string "null".
+                        kind: field === 'reserve' ? 'reserve' : 'field',
+                        field,
+                        account,
+                      }),
                       onCredits: account => setEditing({ kind: 'credits', account }),
+                      // `reserveCreditsOverride` arrived in gateway v2.4.2; an older
+                      // build answers /accounts/set with "nothing to update", so the
+                      // link is hidden instead of failing when clicked.
+                      supportsReserveOverride: gatewaySupportsReserveOverride,
                     })
                   }))))
             : null,
@@ -908,6 +943,11 @@ function AccountsModule(props) {
                         h('td', { className: 'wbx-mono' }, str(a.lastError) || '—'))
                     })))),
           ),
+
+          // ---- 派发健康 ----
+          // Above the activity log on purpose: the log shows what ran, this shows the
+          // account that never ran at all — which is the case the log cannot explain.
+          h(DispatchCard, { accounts: allRows, apiKeys: arr(obj(keySettings.data).api_keys), realm }),
 
           // ---- 签到与活跃记录 ----
           h('div', { id: 'wbx-activity-anchor' }, h(ActivityPanel, { accountOptions, realm })),
@@ -934,6 +974,11 @@ function AccountsModule(props) {
               onClose: () => setEditing(null),
               act,
               busy,
+              // The API-key dialog persists through the gateway itself, so it needs
+              // a way to repaint the pool afterwards.
+              onAdded: async () => {
+                await Promise.all([accounts.reload(), realmInfo.reload()])
+              },
             }))) : null,
   )
 }
@@ -949,6 +994,9 @@ function editingTitle(editing) {
   if (e.kind === 'field') {
     const label = e.field === 'note' ? '备注' : '分组'
     return `编辑${label} · ${str(obj(e.account).nickname) || shortId(obj(e.account).uid)}`
+  }
+  if (e.kind === 'reserve') {
+    return `保留积分覆盖 · ${str(obj(e.account).nickname) || shortId(obj(e.account).uid)}`
   }
   return '操作'
 }
@@ -1021,15 +1069,30 @@ function EditForm(props) {
   const [value, setValue] = React.useState(
     e.kind === 'field'
       ? str(e.field === 'note' ? account.note : account.group)
-      : (e.kind === 'identity' ? 'WB' : ''),
+      // The override is null when inheriting; show it as an empty box rather than
+      // the string "null" so clearing and inheriting look identical to the user.
+      : (e.kind === 'reserve'
+          ? (account.reserveCreditsOverride === null || account.reserveCreditsOverride === undefined
+              ? ''
+              : String(account.reserveCreditsOverride))
+          : (e.kind === 'identity' ? 'WB' : '')),
   )
   const credits = obj(account.credits)
   const packages = arr(credits.packages)
 
   if (e.kind === 'credits') return h(CreditsDetail, { account, onClose: p.onClose })
 
+  // A static API key account is a different animal from the generic text forms
+  // below: the gateway probes the key against the billing endpoint before saving,
+  // rejects anything without the CodeBuddy `ck_`/`pt_` prefix, and files the
+  // account under 国内版 only. A single free-text field cannot say any of that.
+  if (e.kind === 'apikey') return h(AddApiKeyAccountDialog, { onClose: p.onClose, onAdded: p.onAdded })
+
   const copy = {
-    apikey: { label: 'API Key', hint: '粘贴静态 API Key 后保存', path: '/accounts/add-api-key', body: v => ({ apiKey: v }) },
+    // 保留积分覆盖 (gateway v2.4.2+): `null` inherits the global/分版本 保留量,
+    // `0` lets the balance run to zero, a positive number keeps that much back.
+    // Sent as a number or null — the gateway validates it on /accounts/set.
+    reserve: { label: '保留积分覆盖', hint: '留空 = 继承全局设置；0 = 不保留；正整数 = 自定义留底', path: '', body: v => ({}) },
     import: { label: '账号 JSON', hint: '粘贴导出的账号 JSON（数组或对象）', path: '/accounts/import', body: v => { try { return { data: JSON.parse(v) } } catch { return { data: v } } } },
     proxy: { label: '代理地址', hint: '例如 http://user:pass@127.0.0.1:7890，留空为直连', path: '', body: v => ({}) },
     identity: { label: '出站身份', hint: 'WB / VSC / CLI', path: '', body: v => ({}) },
@@ -1081,7 +1144,9 @@ function EditForm(props) {
           value,
           onChange: event => setValue(event.target.value),
         })
-      : h(Field, { label: copy.label, value, onChange: setValue }),
+      : e.kind === 'reserve'
+        ? h(Field, { label: copy.label, value, placeholder: '留空继承全局；0 表示不保留', onChange: setValue })
+        : h(Field, { label: copy.label, value, onChange: setValue }),
     h('div', { className: 'wbx-row' },
       h(Btn, { mini: true, onClick: p.onClose }, '取消'),
       h(Btn, {
@@ -1092,6 +1157,16 @@ function EditForm(props) {
           if (e.kind === 'field') {
             const key = e.field === 'note' ? 'note' : 'group'
             await p.act(`设置${key}`, '/accounts/set', { uid: str(account.uid), [key]: value }, 'modal')
+          } else if (e.kind === 'reserve') {
+            // Blank clears the override (inherit); otherwise it must be a whole
+            // number of credits. `null` is what the gateway reads as "inherit".
+            const text = str(value).trim()
+            const override = text === '' ? null : Number(text)
+            if (override !== null && (!Number.isFinite(override) || override < 0)) {
+              setValue(text)
+              return
+            }
+            await p.act('设置保留积分', '/accounts/set', { uid: str(account.uid), reserveCreditsOverride: override }, 'modal')
           } else {
             await p.act(copy.label, copy.path, copy.body(value), 'modal')
           }
@@ -1354,4 +1429,103 @@ async function copyText(text) {
     document.execCommand('copy')
     area.remove()
   } catch { /* nothing else to try */ }
+}
+
+// ---------------------------------------------------------------------------
+// 添加 API Key 账号 — 静态密钥（CodeBuddy 签发）
+//
+// The gateway's `/accounts/add-api-key` is deliberately strict, and the panel has
+// to surface all three rules or the user just sees a 400 with no path forward:
+//
+//   * the field is `key` (not `apiKey` — that mismatch made the old button fail
+//     every time with "key is required");
+//   * the value must carry the CodeBuddy `ck_` / `pt_` prefix, because these keys
+//     cannot go through the device flow at all;
+//   * the account is filed under 国内版 — the gateway hard-codes `realm: "cn"`.
+//     国际版 has no static-key path; that exit only accepts an OAuth sign-in.
+//
+// Saving is "probe first, then persist": the gateway tests the key against the
+// billing endpoint and refuses to write an account whose probe fails, so a bad key
+// can never reach the pool and start failing requests one by one.
+// ---------------------------------------------------------------------------
+function AddApiKeyAccountDialog(props) {
+  const p = props || {}
+  const [key, setKey] = React.useState('')
+  const [nickname, setNickname] = React.useState('')
+  const [uid, setUid] = React.useState('')
+  const [busy, setBusy] = React.useState('')
+  const [notice, setNotice] = React.useState(null)
+  const [done, setDone] = React.useState(false)
+
+  const trimmed = str(key).trim()
+  // Mirror the gateway's own prefix test so the user learns the rule before the
+  // round trip, not from a 400.
+  const looksStatic = /^(ck_|pt_)/.test(trimmed)
+
+  async function save() {
+    if (!trimmed) {
+      setNotice({ tone: 'bad', text: '请粘贴 API Key' })
+      return
+    }
+    if (!looksStatic) {
+      setNotice({ tone: 'bad', text: '这不是静态 API Key：应以 ck_ 或 pt_ 开头（CodeBuddy API 控制台签发）' })
+      return
+    }
+    setBusy('save')
+    setNotice(null)
+    try {
+      // Called directly rather than through `act`: the gateway's rejection here is
+      // the *probe* result ("the key did not pass the balance probe: …"), and that
+      // sentence is the only thing that tells the user whether the key is wrong or
+      // the account is out of credit. `act` collapses it into a generic notice.
+      const outcome = await gwAction('/accounts/add-api-key', {
+        key: trimmed,
+        ...(str(nickname).trim() ? { nickname: str(nickname).trim() } : {}),
+        ...(str(uid).trim() ? { uid: str(uid).trim() } : {}),
+      })
+      if (!outcome.ok) {
+        setNotice({ tone: 'bad', text: `添加失败：${str(outcome.message) || '网关拒绝了这把 Key'}` })
+        return
+      }
+      setDone(true)
+      if (typeof p.onAdded === 'function') await p.onAdded()
+    } catch (error) {
+      setNotice({ tone: 'bad', text: `添加失败：${errText(error)}` })
+    } finally {
+      setBusy('')
+    }
+  }
+
+  return h('div', { className: 'wbx-stack' },
+    h('p', { className: 'wbx-muted' },
+      '粘贴 CodeBuddy API 控制台签发的静态 Key（ck_ / pt_ 开头）。保存前网关会拿它打一次额度端点校验，'
+      + '校验不过不会落盘。'),
+    h(Notice, { tone: 'info' },
+      '静态 Key 只能归到「国内版」。国际版没有静态 Key 通道，请用「添加」走浏览器登录。'),
+    notice ? h(Notice, { tone: notice.tone }, notice.text) : null,
+    done ? h(Notice, { tone: 'ok' }, '已添加；账号列表刷新后可见。') : null,
+    h(Field, {
+      label: 'API Key',
+      type: 'password',
+      value: key,
+      placeholder: 'ck_... 或 pt_...',
+      onChange: setKey,
+    }),
+    h('div', { className: 'wbx-row' },
+      h(Field, {
+        label: '备注名（可选）',
+        value: nickname,
+        placeholder: '留空则由网关生成',
+        onChange: setNickname,
+      }),
+      h(Field, {
+        label: 'UID（可选，Key 无法解析时填写）',
+        value: uid,
+        placeholder: '留空则从 Key 推导',
+        onChange: setUid,
+      })),
+    h('div', { className: 'wbx-row' },
+      h(Btn, { mini: true, onClick: p.onClose }, done ? '完成' : '取消'),
+      done ? null : h(Btn, { mini: true, variant: 'primary', busy: busy === 'save', onClick: save }, '校验并添加')),
+  )
 }

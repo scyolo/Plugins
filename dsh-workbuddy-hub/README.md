@@ -268,6 +268,7 @@ check, then one script per invariant that has broken before —
 | `updates-check.mjs` | discovery compares against the *gateway* build, install asks the gateway to check first, every post-v2.1.3 route degrades on an older gateway, the download route keeps its positive list |
 | `update-adopt-check.mjs` | the 采纳建议 table covers the whole jump (not one release), every CodeArts note is `skip`, and the panel still has no CodeArts page |
 | `test/models.mjs` | multiplier parsing (`x1.33 credits`), per-exit diffing, first-reading-is-not-a-change, the background watcher, bounded history |
+| `scripts/api-keys-check.mjs` | Key 增删改走 upsert（不靠省略删除）、版本绑定可编辑、账号入口用 `key` 而非 `apiKey` |
 | `streak-check.mjs` | 成长计划连登 and 加油站签到连签 are shown as two labelled numbers, each from its own source, and no growth-derived tile is replaced by a placeholder |
 | `test/updates.mjs` | the release-discovery contracts: version ordering, source validation, opt-in background checks, the startup budget, safe persistence |
 | `test/host-routes.mjs` | boots the Host half in-process and drives its real routes (including the loopback guard, the `/call` traversal refusal and a real streamed file download) |
@@ -393,3 +394,171 @@ cn ran today: 4 · provable: 4
 后者是在让人去领一个根本不存在的奖励。网关 `can_checkin()` 对非 cn 直接返回
 `False`，`checkin()` 更是直接报错，所以国际版没有可领的东西，不是漏领。
 「签到与活跃记录」卡片也会按当前版本说明该版本有哪些任务。
+
+## API Key：两种，别混
+
+面板里叫「Key」的东西有两种，来源和用途完全不同：
+
+| | 模型调用 Key | API Key 账号 |
+|---|---|---|
+| 是什么 | 客户端调网关用的密钥 | 上游静态凭证（CodeBuddy 签发） |
+| 位置 | 设置 → 模型调用 Key | 账号 → + API Key |
+| 版本 | **可绑定国际版 / 国内版 / 通用** | **仅国内版**（网关硬编码） |
+| 改动 | 增 / 删 / 改 / 显示明文 | 只能新增 |
+
+### 模型调用 Key（设置 → 模型调用 Key）
+
+完整增删改，每个 Key 独立绑定版本：绑 `cn` 的 Key 只会派给国内版号池，绑 `intl`
+只派给国际版，选「通用」则不限制。还能设模型白名单、账号白名单、日 Token 限额、
+并发上限和启停。点「显示」读取明文并复制（走 `/settings/reveal`，需要面板会话）。
+
+保存走网关的 **upsert 契约**，这一点必须严格照做，否则会删掉别人的 Key：
+
+```
+POST /settings/save {
+  api_keys: [ { id, name, key, realm, models, accounts, ... } ],
+  deleted_api_key_ids: [ ... ]        ← 有它才是 upsert
+}
+```
+
+- 新行 `id` 为空，网关在写入时生成；
+- 已有行 `id` 原样带回，`key` 留空表示「保持原密钥」——面板只拿得到掩码，回显不了明文；
+- 删除必须显式列在 `deleted_api_key_ids` 里。**不带这个字段时网关会把列表当成全量**，
+  列表里缺的 Key 一律作废，所以「靠省略来删除」在第二个标签页或竞态保存时会误删。
+
+面板每次都回传全部行 + 显式删除列表，不依赖省略。
+
+### API Key 账号（账号 → + API Key）
+
+这里加的是**上游静态凭证**，不是网关密钥。三条规则来自网关，面板会先说清楚：
+
+1. 字段是 `key`（不是 `apiKey` —— 早期版本发错字段名，每次都是「key is required」）；
+2. 值必须带 CodeBuddy 的 `ck_` / `pt_` 前缀，这类 Key 走不了设备流；
+3. 账号只会归到**国内版**（网关 `_route_accounts_add_api_key` 硬编码 `realm: "cn"`）。
+
+国际版没有静态 Key 通道，只能用「添加」走浏览器 OAuth 登录。
+
+保存是「先验后落盘」：网关会拿这把 Key 打一次额度端点，探测失败直接 400 且不写任何
+文件——坏 Key 进池之后会被反复选中、每次失败都冷却换号，表象是「网关时好时坏」。
+
+## 派发健康：为什么某个账号一直没接到请求
+
+账号表里「启用、积分正常、没有报错」的账号，也可能**一次请求都收不到**。原因是它在某个
+更早的关口就被排除了，而这些关口分散在四个地方，页面上原本看不出来。
+
+账号页新增「**派发健康**」卡片，直接回答这个问题：每个账号列出「可达 Key」和唯一的
+阻断原因。
+
+### 四个关口，按硬度排序
+
+| 关口 | 含义 | 能等好吗 |
+|---|---|---|
+| 停用 / 封禁 / 凭证失效 | 静态开关 | 否，要人处理 |
+| **不在任何 Key 的白名单里** | 该版本每个 Key 的账号白名单都没写它 | **否，永远不会被选中** |
+| 配额用尽（6004） | 上游判定该 (账号, 模型) 当天额度满了 | 是，到重置时刻 |
+| 模型冷却（429） | 临时限流，通常几分钟 | 是 |
+| 日限额 / 保留积分 | 本地限额 | 到下个周期 |
+
+顺序是有意的：静态开关优先于临时状态（停用的账号等配额没意义），白名单优先于一切
+临时状态（等多久都不会被选中）。
+
+### 真实案例
+
+2026-12-05 国际版 API 完全不可用：账号 A 的 `deepseek-v4.1-flash` 配额在 10:04 撞满
+（6004，次日 09:18 重置），而唯一能派发的 Key 白名单里**只有它**；另一个账号 B
+完全正常却从未被派发过——历史 0 条请求，因为它不在任何 Key 的白名单里。
+
+诊断现在能精确复现这一刻：
+
+```
+场景：白名单只含账号 A，账号 A 配额用尽
+  可服务 = false
+  账号 A:  被挡  [quota] deepseek-v4.1-flash 配额用尽，23 小时 3 分后重置（12-06 09:18）
+  账号 B:  被挡  [whitelist] 没有任何 API Key 的账号白名单包含它，永远不会被派发
+```
+
+把账号 B 加进白名单后，账号 B 立刻转为「可接单」，国际版恢复。
+
+### 说明：`modelCooldowns` 是数组
+
+网关 `/accounts` 返回的 `modelCooldowns` 是列表，元素形如
+`{model, expiresAt, startedAt, cappedAt}`：
+
+- 有 `cappedAt` → 上游返回过 6004，这是**配额用尽**，到 `expiresAt` 才恢复；
+- 没有 `cappedAt` → 普通 429 限流，通常几分钟。
+
+两者在同一个列表里，`cappedAt` 的有无就是「等一天」和「等几分钟」的分界。
+
+## 网关更新采纳记录（2.1.3 → 2.4.2）
+
+插件按「不重复实现网关已有的能力」原则逐条分类了 2.3.6 ~ 2.4.2 的发布说明。
+
+### 采纳（插件侧补齐）
+
+- **`/v1/media/models`**（v2.3.8 新增 API，2.2.x 起网关已内置媒体模型）：模型调用 Key
+  的白名单此前只能选对话模型，导致**无法给 Key 授予生图/生视频权限**。现在白名单按
+  「对话 / 生图 / 生视频 / 嵌入」分组，生图和生视频用不同色调标出（它们是**按张/按秒
+  计费**的，误开代价高）。
+
+### 跳过（网关已实现，插件不重复）
+
+- **流式 usage 帧兼容**（2.4.2）：纯网关侧，客户端无感知。
+- **单账号保留积分覆盖 `reserveCreditsOverride`**（2.4.2）：需要网关 2.4.2，当前
+  2.1.3 的 `/accounts/set` 直接返回 `nothing to update`。**待网关升级后再采纳**。
+- **国际版出站身份 5.11.7 / `X-Client-*` 头**（2.4.1）：网关侧。
+- **全池并发占满返回 429 `pool_busy`**（2.4.1）：网关侧，面板已能显示 429。
+- **MCP 只读预检工具**（2.4.1）：`/mcp` 在 2.1.3 上返回 404；这是给 MCP 客户端用的，
+  与面板无关。
+- **品牌词清洗作用域收窄**（2.4.1）：网关侧。
+- **CodeArts 全部改动**（2.4.0 等）：按既定规则一律跳过，该页面已删除。
+- **前端日志流 CPU 修复**（2.3.6）：修的是网关自带 HTML 看板，本插件不走那套外壳。
+
+### 结论
+
+2.1.3 与 2.4.2 之间**没有会让插件功能失效的破坏性变更**；唯一值得补的是媒体模型白名单。
+`/v1/media/models` 在 2.1.3 上已可用，所以这一项已经生效。其余等网关升级后再说。
+
+### 网关升级记录：2.1.3 → 2.4.2（2026-12-05）
+
+通过网关自带的便携升级链完成（`POST /updates/install`），不是手工覆盖文件。
+
+**升级前安全检查**：
+
+```
+发布包 manifest: 108 个文件
+含 accounts/ usage/ config.json 的条目: 0
+→ 升级只写应用层，不动任何账号数据
+```
+
+**升级结果**：
+
+```
+current_version: 2.4.2    update_available: false
+installation: state=succeeded  msg=已更新到 2.4.2
+6 个账号全部就绪，积分/Api Key/用量流水完好
+```
+
+升级前完整备份留在网关目录旁的 `_backup-before-2.4.2-<时间戳>`（约 1200 文件 / 50 MB）。
+
+**六项变更的实际处理**：
+
+| 变更 | 网关侧 | 插件侧采纳 |
+|---|---|---|
+| **并发占满返回 `pool_busy`**（2.4.1） | 已实现 | ✅ 面板把 429 拆成「并发已满（可重试）」与「上游限流（等重置）」，日志页显示归类计数 |
+| **`reserveCreditsOverride`**（2.4.2） | 已实现 | ✅ 账号行可编辑保留积分覆盖，按网关版本门控（2.4+ 才显示） |
+| **`/v1/media/models`**（媒体模型） | 已实现 | ✅ Key 白名单分「对话/生图/生视频/语音/嵌入」 |
+| 流式 usage 帧 | 已实现 | 无需（纯网关侧） |
+| 出站身份 5.11.7 / `X-Client-*` | 已实现 | 无需（纯网关侧） |
+| 品牌词清洗作用域 | 已实现 | 无需（纯网关侧） |
+| MCP 只读预检工具 | 已实现 | 待评估：`/mcp` 已可用，含 `get_credit_balance` / `get_model_remaining` |
+| 日志流 CPU 修复（2.3.6） | 已实现 | 无需（修的是网关自带 HTML 看板） |
+
+### `pool_busy` 为什么要单独区分
+
+升级前网关只能返回 503，客户端会把「号池并发满了」当成服务故障，退避重试。2.4.1 起返回
+`429 + error.code = "pool_busy" + Retry-After: 5`，语义变成「正常，5 秒后重试」。
+
+面板现在：
+
+- 错误归类把 `pool_busy` 与真正的 `rate_limit_error` 分开（后者不可立即重试）；
+- 日志页在错误计数旁显示「N 条并发已满（正常，稍后重试）」，避免一片红色被误读成故障。

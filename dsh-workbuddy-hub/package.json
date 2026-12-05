@@ -1,6 +1,6 @@
 {
   "name": "dsh-workbuddy-hub",
-  "version": "0.4.2",
+  "version": "0.7.0",
   "private": true,
   "type": "module",
   "description": "WorkBuddy 网关中枢 for DeepSeek Harness: a left-sidebar console for a local workbuddy2api-hub gateway — overview, gateway, accounts, usage, automation, settings, logs and release updates.",

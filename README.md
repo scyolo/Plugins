@@ -6,7 +6,7 @@
 
 | 插件 | 版本 | 说明 | 目录 |
 |---|---|---|---|
-| dsh-workbuddy-hub | 0.4.2 | DeepSeek Harness 左侧栏的 WorkBuddy 网关控制台（总览 / 网关 / 账号 / 用量 / 自动化 / 设置 / 日志 / 更新），含模型倍率与免费优先路由、版本更新模块 | [`dsh-workbuddy-hub/`](dsh-workbuddy-hub/) |
+| dsh-workbuddy-hub | 0.7.0 | DeepSeek Harness 左侧栏的 WorkBuddy 网关控制台（总览 / 网关 / 账号 / 用量 / 自动化 / 设置 / 日志 / 更新），含模型倍率与免费优先路由、API Key 管理、派发健康诊断、版本更新模块 | [`dsh-workbuddy-hub/`](dsh-workbuddy-hub/) |
 
 ## 关于仓库内容
 

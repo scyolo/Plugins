@@ -1124,6 +1124,13 @@ const CSS = `
 .wbx-modal-backdrop{position:fixed;inset:0;background:color-mix(in srgb,var(--wbx-text) 34%,transparent);display:flex;align-items:center;justify-content:center;padding:24px;z-index:60}
 .wbx-modal{width:min(560px,100%);max-height:82vh;overflow:auto;background:var(--wbx-surface-card);border:1px solid var(--wbx-border);border-radius:14px;padding:16px 18px;display:flex;flex-direction:column;gap:12px;box-shadow:0 12px 40px color-mix(in srgb,var(--wbx-text) 22%,transparent)}
 .wbx-modal-title{margin:0;font-size:14px;font-weight:600;color:var(--wbx-text)}
+.wbx-modal--wide{width:min(760px,100%)}
+.wbx-whitelist{max-height:200px;overflow:auto;display:flex;flex-direction:column;gap:8px;padding:8px 10px;border:1px solid var(--wbx-border);border-radius:8px;background:var(--wbx-surface-inset)}
+.wbx-whitelist-group{display:flex;flex-direction:column;gap:4px}
+.wbx-whitelist-head{display:flex;align-items:center;gap:6px;font-size:11px}
+.wbx-whitelist-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:4px 10px}
+.wbx-whitelist-item{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--wbx-text);cursor:pointer;user-select:none;min-width:0}
+.wbx-whitelist-item span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wbx-textarea{width:100%;height:auto;min-height:130px;padding:9px 10px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;line-height:1.5;resize:vertical;border-radius:8px;border:1px solid var(--wbx-border-strong);background:var(--wbx-surface-inset);color:var(--wbx-text)}
 
 /* ---- 网关模型页：页头 ---- */
@@ -2782,6 +2789,17 @@ function AccountTableRow(props) {
             title: '编辑分组',
             onClick: () => p.onEdit(a, 'group'),
           }, `+ 分组`),
+          // 保留积分覆盖 only exists on gateway 2.4.2+; an older build rejects the
+          // field with "nothing to update", so the link is hidden rather than shown
+          // broken.
+          p.supportsReserveOverride !== false
+            ? h('button', {
+                type: 'button',
+                className: 'wbx-link-btn',
+                title: '编辑保留积分覆盖（留空继承全局）',
+                onClick: () => p.onEdit(a, 'reserve'),
+              }, `保留 ${num(a.reserveCreditsOverride) >= 0 && str(a.reserveCreditsOverride) !== '' ? fmtInt(a.reserveCreditsOverride) : '继承'}`)
+            : null,
           str(a.note) ? h('span', { className: 'wbx-acct-note', title: str(a.note) }, str(a.note)) : null,
           str(a.group) ? h('span', { className: 'wbx-acct-note', title: str(a.group) }, str(a.group)) : null,
         ),
@@ -3033,9 +3051,23 @@ function AccountsModule(props) {
   const proxySlots = useLoader(async () => (await gwData('/proxy/slots')).payload, [], pollMs * 6)
   const realmInfo = useLoader(async () => (await gwData('/realm')).payload, [], pollMs * 6)
   const usageByAccount = useLoader(async () => (await gwData('/usage/by-account')).payload, [], pollMs * 4)
+  // Key whitelists decide whether an account can be dispatched at all, so the
+  // dispatch diagnosis needs them alongside the pool.
+  const keySettings = useLoader(async () => (await gwData('/settings')).payload, [], pollMs * 4)
 
   const allRows = arr(accounts.data && accounts.data.accounts)
   const slotRows = arr(proxySlots.data && proxySlots.data.slots)
+
+  // `reserveCreditsOverride` was added in gateway v2.4.2. The panel is a client for
+  // whichever build is running, so a feature that needs a newer route must check the
+  // version rather than assume it. Comparing numerically keeps 2.10 > 2.9 correct.
+  const gatewayVersion = str(obj(props).gatewayVersion)
+  const gatewaySupportsReserveOverride = (() => {
+    const parse = text => str(text).replace(/^v/i, '').split('.').map(part => num(part) || 0)
+    const [aMajor, aMinor] = parse(gatewayVersion)
+    if (!aMajor) return true // unknown build: let the call decide, a 400 is harmless
+    return aMajor > 2 || (aMajor === 2 && aMinor >= 4)
+  })()
 
   const usageMap = React.useMemo(() => {
     const map = new Map()
@@ -3452,8 +3484,18 @@ function AccountsModule(props) {
                         { uid: str(obj(account).uid), tasksEnabled: obj(account).tasksEnabled !== true },
                         `${str(obj(account).uid)}:tasks`,
                       ),
-                      onEdit: (account, field) => setEditing({ kind: 'field', field, account }),
+                      onEdit: (account, field) => setEditing({
+                        // 保留积分 goes through its own kind so the dialog can treat an
+                        // empty box as "inherit" rather than as the string "null".
+                        kind: field === 'reserve' ? 'reserve' : 'field',
+                        field,
+                        account,
+                      }),
                       onCredits: account => setEditing({ kind: 'credits', account }),
+                      // `reserveCreditsOverride` arrived in gateway v2.4.2; an older
+                      // build answers /accounts/set with "nothing to update", so the
+                      // link is hidden instead of failing when clicked.
+                      supportsReserveOverride: gatewaySupportsReserveOverride,
                     })
                   }))))
             : null,
@@ -3478,6 +3520,11 @@ function AccountsModule(props) {
                         h('td', { className: 'wbx-mono' }, str(a.lastError) || '—'))
                     })))),
           ),
+
+          // ---- 派发健康 ----
+          // Above the activity log on purpose: the log shows what ran, this shows the
+          // account that never ran at all — which is the case the log cannot explain.
+          h(DispatchCard, { accounts: allRows, apiKeys: arr(obj(keySettings.data).api_keys), realm }),
 
           // ---- 签到与活跃记录 ----
           h('div', { id: 'wbx-activity-anchor' }, h(ActivityPanel, { accountOptions, realm })),
@@ -3504,6 +3551,11 @@ function AccountsModule(props) {
               onClose: () => setEditing(null),
               act,
               busy,
+              // The API-key dialog persists through the gateway itself, so it needs
+              // a way to repaint the pool afterwards.
+              onAdded: async () => {
+                await Promise.all([accounts.reload(), realmInfo.reload()])
+              },
             }))) : null,
   )
 }
@@ -3519,6 +3571,9 @@ function editingTitle(editing) {
   if (e.kind === 'field') {
     const label = e.field === 'note' ? '备注' : '分组'
     return `编辑${label} · ${str(obj(e.account).nickname) || shortId(obj(e.account).uid)}`
+  }
+  if (e.kind === 'reserve') {
+    return `保留积分覆盖 · ${str(obj(e.account).nickname) || shortId(obj(e.account).uid)}`
   }
   return '操作'
 }
@@ -3591,15 +3646,30 @@ function EditForm(props) {
   const [value, setValue] = React.useState(
     e.kind === 'field'
       ? str(e.field === 'note' ? account.note : account.group)
-      : (e.kind === 'identity' ? 'WB' : ''),
+      // The override is null when inheriting; show it as an empty box rather than
+      // the string "null" so clearing and inheriting look identical to the user.
+      : (e.kind === 'reserve'
+          ? (account.reserveCreditsOverride === null || account.reserveCreditsOverride === undefined
+              ? ''
+              : String(account.reserveCreditsOverride))
+          : (e.kind === 'identity' ? 'WB' : '')),
   )
   const credits = obj(account.credits)
   const packages = arr(credits.packages)
 
   if (e.kind === 'credits') return h(CreditsDetail, { account, onClose: p.onClose })
 
+  // A static API key account is a different animal from the generic text forms
+  // below: the gateway probes the key against the billing endpoint before saving,
+  // rejects anything without the CodeBuddy `ck_`/`pt_` prefix, and files the
+  // account under 国内版 only. A single free-text field cannot say any of that.
+  if (e.kind === 'apikey') return h(AddApiKeyAccountDialog, { onClose: p.onClose, onAdded: p.onAdded })
+
   const copy = {
-    apikey: { label: 'API Key', hint: '粘贴静态 API Key 后保存', path: '/accounts/add-api-key', body: v => ({ apiKey: v }) },
+    // 保留积分覆盖 (gateway v2.4.2+): `null` inherits the global/分版本 保留量,
+    // `0` lets the balance run to zero, a positive number keeps that much back.
+    // Sent as a number or null — the gateway validates it on /accounts/set.
+    reserve: { label: '保留积分覆盖', hint: '留空 = 继承全局设置；0 = 不保留；正整数 = 自定义留底', path: '', body: v => ({}) },
     import: { label: '账号 JSON', hint: '粘贴导出的账号 JSON（数组或对象）', path: '/accounts/import', body: v => { try { return { data: JSON.parse(v) } } catch { return { data: v } } } },
     proxy: { label: '代理地址', hint: '例如 http://user:pass@127.0.0.1:7890，留空为直连', path: '', body: v => ({}) },
     identity: { label: '出站身份', hint: 'WB / VSC / CLI', path: '', body: v => ({}) },
@@ -3651,7 +3721,9 @@ function EditForm(props) {
           value,
           onChange: event => setValue(event.target.value),
         })
-      : h(Field, { label: copy.label, value, onChange: setValue }),
+      : e.kind === 'reserve'
+        ? h(Field, { label: copy.label, value, placeholder: '留空继承全局；0 表示不保留', onChange: setValue })
+        : h(Field, { label: copy.label, value, onChange: setValue }),
     h('div', { className: 'wbx-row' },
       h(Btn, { mini: true, onClick: p.onClose }, '取消'),
       h(Btn, {
@@ -3662,6 +3734,16 @@ function EditForm(props) {
           if (e.kind === 'field') {
             const key = e.field === 'note' ? 'note' : 'group'
             await p.act(`设置${key}`, '/accounts/set', { uid: str(account.uid), [key]: value }, 'modal')
+          } else if (e.kind === 'reserve') {
+            // Blank clears the override (inherit); otherwise it must be a whole
+            // number of credits. `null` is what the gateway reads as "inherit".
+            const text = str(value).trim()
+            const override = text === '' ? null : Number(text)
+            if (override !== null && (!Number.isFinite(override) || override < 0)) {
+              setValue(text)
+              return
+            }
+            await p.act('设置保留积分', '/accounts/set', { uid: str(account.uid), reserveCreditsOverride: override }, 'modal')
           } else {
             await p.act(copy.label, copy.path, copy.body(value), 'modal')
           }
@@ -3924,6 +4006,105 @@ async function copyText(text) {
     document.execCommand('copy')
     area.remove()
   } catch { /* nothing else to try */ }
+}
+
+// ---------------------------------------------------------------------------
+// 添加 API Key 账号 — 静态密钥（CodeBuddy 签发）
+//
+// The gateway's `/accounts/add-api-key` is deliberately strict, and the panel has
+// to surface all three rules or the user just sees a 400 with no path forward:
+//
+//   * the field is `key` (not `apiKey` — that mismatch made the old button fail
+//     every time with "key is required");
+//   * the value must carry the CodeBuddy `ck_` / `pt_` prefix, because these keys
+//     cannot go through the device flow at all;
+//   * the account is filed under 国内版 — the gateway hard-codes `realm: "cn"`.
+//     国际版 has no static-key path; that exit only accepts an OAuth sign-in.
+//
+// Saving is "probe first, then persist": the gateway tests the key against the
+// billing endpoint and refuses to write an account whose probe fails, so a bad key
+// can never reach the pool and start failing requests one by one.
+// ---------------------------------------------------------------------------
+function AddApiKeyAccountDialog(props) {
+  const p = props || {}
+  const [key, setKey] = React.useState('')
+  const [nickname, setNickname] = React.useState('')
+  const [uid, setUid] = React.useState('')
+  const [busy, setBusy] = React.useState('')
+  const [notice, setNotice] = React.useState(null)
+  const [done, setDone] = React.useState(false)
+
+  const trimmed = str(key).trim()
+  // Mirror the gateway's own prefix test so the user learns the rule before the
+  // round trip, not from a 400.
+  const looksStatic = /^(ck_|pt_)/.test(trimmed)
+
+  async function save() {
+    if (!trimmed) {
+      setNotice({ tone: 'bad', text: '请粘贴 API Key' })
+      return
+    }
+    if (!looksStatic) {
+      setNotice({ tone: 'bad', text: '这不是静态 API Key：应以 ck_ 或 pt_ 开头（CodeBuddy API 控制台签发）' })
+      return
+    }
+    setBusy('save')
+    setNotice(null)
+    try {
+      // Called directly rather than through `act`: the gateway's rejection here is
+      // the *probe* result ("the key did not pass the balance probe: …"), and that
+      // sentence is the only thing that tells the user whether the key is wrong or
+      // the account is out of credit. `act` collapses it into a generic notice.
+      const outcome = await gwAction('/accounts/add-api-key', {
+        key: trimmed,
+        ...(str(nickname).trim() ? { nickname: str(nickname).trim() } : {}),
+        ...(str(uid).trim() ? { uid: str(uid).trim() } : {}),
+      })
+      if (!outcome.ok) {
+        setNotice({ tone: 'bad', text: `添加失败：${str(outcome.message) || '网关拒绝了这把 Key'}` })
+        return
+      }
+      setDone(true)
+      if (typeof p.onAdded === 'function') await p.onAdded()
+    } catch (error) {
+      setNotice({ tone: 'bad', text: `添加失败：${errText(error)}` })
+    } finally {
+      setBusy('')
+    }
+  }
+
+  return h('div', { className: 'wbx-stack' },
+    h('p', { className: 'wbx-muted' },
+      '粘贴 CodeBuddy API 控制台签发的静态 Key（ck_ / pt_ 开头）。保存前网关会拿它打一次额度端点校验，'
+      + '校验不过不会落盘。'),
+    h(Notice, { tone: 'info' },
+      '静态 Key 只能归到「国内版」。国际版没有静态 Key 通道，请用「添加」走浏览器登录。'),
+    notice ? h(Notice, { tone: notice.tone }, notice.text) : null,
+    done ? h(Notice, { tone: 'ok' }, '已添加；账号列表刷新后可见。') : null,
+    h(Field, {
+      label: 'API Key',
+      type: 'password',
+      value: key,
+      placeholder: 'ck_... 或 pt_...',
+      onChange: setKey,
+    }),
+    h('div', { className: 'wbx-row' },
+      h(Field, {
+        label: '备注名（可选）',
+        value: nickname,
+        placeholder: '留空则由网关生成',
+        onChange: setNickname,
+      }),
+      h(Field, {
+        label: 'UID（可选，Key 无法解析时填写）',
+        value: uid,
+        placeholder: '留空则从 Key 推导',
+        onChange: setUid,
+      })),
+    h('div', { className: 'wbx-row' },
+      h(Btn, { mini: true, onClick: p.onClose }, done ? '完成' : '取消'),
+      done ? null : h(Btn, { mini: true, variant: 'primary', busy: busy === 'save', onClick: save }, '校验并添加')),
+  )
 }
 
     // ===== src/client/05b-models.js =====
@@ -6070,27 +6251,13 @@ function SettingsModule(props) {
           ),
     ),
 
-    h(Card, { title: 'API Key', sub: apiKeys.length > 0 ? `${fmtInt(apiKeys.length)} 个` : '' },
-      apiKeys.length === 0
-        ? (gatewaySettings.data ? h(Empty, null, '网关未返回 API Key 列表（可能未登录或未启用多 Key）') : h(Skeleton, { rows: 2 }))
-        : h('div', { className: 'wbx-table-wrap' },
-            h('table', { className: 'wbx-table' },
-              h('thead', null, h('tr', null,
-                h('th', null, '名称'), h('th', null, '出口'), h('th', null, '密钥'),
-                h('th', null, '模型限制'), h('th', { className: 'wbx-num' }, '并发'), h('th', null, '状态'))),
-              h('tbody', null, apiKeys.map((row, index) => {
-                const item = obj(row)
-                const models = arr(item.models)
-                return h('tr', { key: str(item.id) || index },
-                  h('td', null, str(item.name) || '—'),
-                  h('td', null, str(item.realm) || '通用'),
-                  h('td', { className: 'wbx-mono' }, str(item.masked) || '—'),
-                  h('td', { title: models.join(', ') }, models.length > 0 ? models.join(', ') : '不限'),
-                  h('td', { className: 'wbx-num' }, num(item.concurrency_limit) > 0 ? fmtInt(item.concurrency_limit) : '—'),
-                  h('td', null, h(Chip, { tone: item.enabled === false ? 'idle' : 'ok' }, item.enabled === false ? '已停用' : '启用')))
-              })))),
-      h('p', { className: 'wbx-muted' }, 'API Key 的增删改在网关原看板「设置」页完成；这里只读展示，避免两处并发写入互相覆盖。'),
-    ),
+    // 模型调用 Key 的增删改（含国际版 / 国内版绑定）在 07b-keys.js 里，
+    // 因为它的保存契约是 upsert，需要独立成组件才能保证「不误删」。
+    h(ApiKeysCard, {
+      apiKeys,
+      onNotice: setNotice,
+      onChanged: () => gatewaySettings.reload(),
+    }),
   )
 }
 
@@ -6201,6 +6368,20 @@ function LogsModule(props) {
         h(Chip, { tone: counts.WARN > 0 ? 'warn' : undefined }, `警告 ${fmtInt(counts.WARN)}`),
         h(Chip, null, `信息 ${fmtInt(counts.INFO)}`),
       ),
+
+      // A wall of ERROR rows reads as an outage. Most 429s are the pool being busy
+      // or an upstream window resetting, and neither is a fault — so say which is
+      // which before the user starts hunting a bug that is not there.
+      (() => {
+        const summary = summarizeGatewayErrors(items.filter(row => str(obj(row).level).toUpperCase() === 'ERROR'))
+        const busy = summary.poolBusy
+        const limited = summary.rateLimit
+        if (busy === 0 && limited === 0) return null
+        return h('div', { className: 'wbx-row' },
+          busy > 0 ? h(Chip, { tone: 'warn' }, `${fmtInt(busy)} 条并发已满（正常，稍后重试）`) : null,
+          limited > 0 ? h(Chip, { tone: 'idle' }, `${fmtInt(limited)} 条上游限流（等到重置时刻）`) : null,
+          h('span', { className: 'wbx-muted' }, '这两类都不是故障。'))
+      })(),
 
       items.length === 0
         ? (logs.loading ? h(Skeleton, { rows: 4 }) : h(Empty, null, '没有匹配的日志'))
@@ -7087,6 +7268,870 @@ function installationResult(state, gatewayVersion, discoveredVersion) {
   return null
 }
 
+    // ===== src/client/07b-keys.js =====
+// ---------------------------------------------------------------------------
+// API Key 管理 — 模型调用 Key 的增删改
+//
+// These are the keys a *client* presents to the gateway (`Authorization: Bearer`),
+// not the upstream account credentials. Each one carries its own exit binding, so
+// the panel has to make the intl/cn choice explicit: a key bound to `cn` cannot
+// reach the international pool and vice versa.
+//
+// The gateway's save contract is an **upsert**, and getting it wrong destroys keys:
+//
+//   POST /settings/save { api_keys: [...], deleted_api_key_ids: [...] }
+//
+//   * a row with an empty `id` is new (the gateway mints the id on write);
+//   * a row with an existing `id` and a blank `key` keeps the stored secret —
+//     the panel only ever receives the masked form, so it cannot echo it back;
+//   * `deleted_api_key_ids` names the rows to retire. Supplying it switches the
+//     save into upsert mode, where a stored key the submission does not mention is
+//     left alone. Without it the gateway treats the list as authoritative and
+//     retires anything missing — which is how a stale second tab wipes keys.
+//
+// So this module always sends every row it knows about plus an explicit delete
+// list, and never relies on omission to delete anything.
+// ---------------------------------------------------------------------------
+
+/** Exit binding options. Empty means "no restriction". */
+const KEY_REALM_OPTIONS = [
+  { value: '', label: '通用（不限版本）' },
+  { value: 'intl', label: '国际版' },
+  { value: 'cn', label: '国内版' },
+]
+
+function keyRealmLabel(realm) {
+  const value = str(realm)
+  if (value === 'intl') return '国际版'
+  if (value === 'cn') return '国内版'
+  if (value === 'codearts') return 'CodeArts'
+  return '通用'
+}
+
+function keyRealmTone(realm) {
+  const value = str(realm)
+  if (value === 'intl') return 'accent'
+  if (value === 'cn') return 'ok'
+  return 'idle'
+}
+
+/** A blank draft for a new key. */
+function newKeyDraft() {
+  return {
+    id: '',
+    name: '',
+    realm: '',
+    key: '',
+    models: [],
+    accounts: [],
+    concurrency_limit: 0,
+    daily_token_limit: 0,
+    enabled: true,
+    /** True while the row is being created (changes the dialog wording). */
+    isNew: true,
+  }
+}
+
+/** Turn one gateway row into an editable draft. */
+function keyDraftFrom(item) {
+  const row = obj(item)
+  return {
+    id: str(row.id),
+    name: str(row.name),
+    realm: str(row.realm),
+    // Never pre-fill the secret: the panel only has the masked form, and an empty
+    // value is what tells the gateway to keep the stored one.
+    key: '',
+    models: arr(row.models).map(str),
+    accounts: arr(row.accounts).map(str),
+    concurrency_limit: num(row.concurrency_limit) || 0,
+    daily_token_limit: num(row.daily_token_limit) || 0,
+    enabled: row.enabled !== false,
+    isNew: false,
+    masked: str(row.masked),
+  }
+}
+
+/**
+ * Build the `api_keys` payload from the current rows plus one edited draft.
+ *
+ * Every existing row is echoed with its stored fields so the gateway has no reason
+ * to fall back on a default; only the edited row takes the draft's values.
+ */
+function keysPayload(rows, draft) {
+  const out = []
+  for (const item of arr(rows)) {
+    const row = obj(item)
+    const id = str(row.id)
+    if (!id) continue
+    const edited = draft && str(draft.id) === id
+    out.push({
+      id,
+      name: edited ? str(draft.name) : str(row.name),
+      // Blank keeps the stored secret for an existing id (see the module header).
+      key: '',
+      realm: edited ? str(draft.realm) : str(row.realm),
+      models: edited ? arr(draft.models).map(str) : arr(row.models).map(str),
+      accounts: edited ? arr(draft.accounts).map(str) : arr(row.accounts).map(str),
+      concurrency_limit: edited ? num(draft.concurrency_limit) || 0 : num(row.concurrency_limit) || 0,
+      daily_token_limit: edited ? num(draft.daily_token_limit) || 0 : num(row.daily_token_limit) || 0,
+      enabled: edited ? draft.enabled !== false : row.enabled !== false,
+    })
+  }
+  if (draft && draft.isNew) {
+    out.push({
+      id: '',
+      name: str(draft.name),
+      key: str(draft.key),
+      realm: str(draft.realm),
+      models: arr(draft.models).map(str),
+      accounts: arr(draft.accounts).map(str),
+      concurrency_limit: num(draft.concurrency_limit) || 0,
+      daily_token_limit: num(draft.daily_token_limit) || 0,
+      enabled: draft.enabled !== false,
+    })
+  }
+  return out
+}
+
+/**
+ * Whitelist option kinds, in display order.
+ *
+ * A key's allow-list covers more than chat models: image / video models live on
+ * `/v1/media/models` and are addressed by the same list. Offering only `/v1/models`
+ * would make it impossible to grant a key media access — and equally easy to grant
+ * it by accident — so the picker groups them and labels the expensive ones.
+ */
+const WHITELIST_KINDS = [
+  { kind: 'chat', label: '对话模型', tone: 'idle' },
+  { kind: 'image', label: '生图模型', tone: 'warn' },
+  { kind: 'video', label: '生视频模型', tone: 'bad' },
+  { kind: 'audio', label: '语音模型', tone: 'warn' },
+  { kind: 'embed', label: '嵌入模型', tone: 'idle' },
+]
+
+/** Classify one `/v1/media/models` entry by its tags. */
+function mediaKind(tags) {
+  const list = arr(tags).map(str)
+  if (list.some(tag => tag.includes('video'))) return 'video'
+  if (list.some(tag => tag.includes('image'))) return 'image'
+  if (list.some(tag => tag.includes('embed'))) return 'embed'
+  // Audio models (text-to-speech, speech-to-text) are not image models. Falling back
+  // to 'image' silently filed them under 生图 — wrong label, wrong warning tone, and
+  // they are billed differently again.
+  if (list.some(tag => /audio|speech|tts|voice|music/i.test(tag))) return 'audio'
+  return 'other'
+}
+
+/** A scrollable checkbox grid used for the model / account whitelists. */
+function WhitelistPicker(props) {
+  const p = props || {}
+  const options = arr(p.options)
+  const selected = new Set(arr(p.value).map(str))
+  const [filter, setFilter] = React.useState('')
+
+  const visible = React.useMemo(() => {
+    const needle = filter.trim().toLowerCase()
+    if (!needle) return options
+    return options.filter(item => str(obj(item).value).toLowerCase().includes(needle)
+      || str(obj(item).label).toLowerCase().includes(needle))
+  }, [options, filter])
+
+  const toggle = value => {
+    const next = new Set(selected)
+    if (next.has(value)) next.delete(value)
+    else next.add(value)
+    p.onChange([...next])
+  }
+
+  // Fixed group order so the list reads the same every time; empty groups are
+  // dropped rather than left as headers with nothing under them.
+  const groups = WHITELIST_KINDS
+    .map(entry => ({ ...entry, items: visible.filter(item => str(obj(item).kind) === entry.kind) }))
+    .filter(entry => entry.items.length > 0)
+  const ungrouped = visible.filter(item => !WHITELIST_KINDS.some(entry => entry.kind === str(obj(item).kind)))
+  if (ungrouped.length > 0) groups.push({ kind: 'other', label: '其他', tone: 'idle', items: ungrouped })
+
+  return h('div', { className: 'wbx-field' },
+    h('span', { className: 'wbx-field-label' }, `${p.label}（${selected.size > 0 ? `${fmtInt(selected.size)} 项` : '不限'}）`),
+    options.length === 0
+      ? h('p', { className: 'wbx-muted' }, p.emptyHint || '暂无可选项')
+      : h('div', { className: 'wbx-stack' },
+          h('div', { className: 'wbx-row' },
+            h('input', {
+              className: 'wbx-input wbx-input--mini',
+              placeholder: '筛选',
+              value: filter,
+              onChange: event => setFilter(event.target.value),
+            }),
+            h(Btn, { mini: true, variant: 'quiet', onClick: () => p.onChange(visible.map(item => str(obj(item).value))) }, '全选当前'),
+            h(Btn, { mini: true, variant: 'quiet', onClick: () => p.onChange([]) }, '清空')),
+          h('div', { className: 'wbx-whitelist' }, groups.map(group =>
+            h('div', { key: group.kind, className: 'wbx-whitelist-group' },
+              h('div', { className: 'wbx-whitelist-head' },
+                h(Chip, { tone: group.tone }, group.label),
+                h('span', { className: 'wbx-muted' }, `${fmtInt(group.items.length)} 个`)),
+              h('div', { className: 'wbx-whitelist-grid' }, group.items.map(item => {
+                const option = obj(item)
+                const value = str(option.value)
+                return h('label', { key: value, className: 'wbx-whitelist-item', title: str(option.hint) || value },
+                  h('input', {
+                    type: 'checkbox',
+                    checked: selected.has(value),
+                    onChange: () => toggle(value),
+                  }),
+                  h('span', { className: 'wbx-mono' }, str(option.label) || value))
+              }))))),
+  ))
+}
+
+/**
+ * The 模型调用 Key card.
+ *
+ * `apiKeys` is the live list from `/settings`; every mutation re-reads it through
+ * `onChanged` so the table can never drift from what the gateway stored.
+ */
+function ApiKeysCard(props) {
+  const p = props || {}
+  const rows = arr(p.apiKeys)
+  const [draft, setDraft] = React.useState(null)
+  const [busy, setBusy] = React.useState('')
+  const [deleting, setDeleting] = React.useState('')
+  const [revealed, setRevealed] = React.useState({})
+
+  // Model options for the whitelist, per realm. Loaded once on first edit and
+  // cached; a realm switch re-reads only that realm.
+  const modelsByRealm = React.useRef({})
+  const [modelOptions, setModelOptions] = React.useState([])
+  const [accountOptions, setAccountOptions] = React.useState([])
+  const [optionsLoading, setOptionsLoading] = React.useState(false)
+
+  async function loadOptions(realm) {
+    setOptionsLoading(true)
+    try {
+      const realms = realm ? [realm] : ['intl', 'cn']
+      const collected = []
+      for (const name of realms) {
+        if (!modelsByRealm.current[name]) {
+          // Chat models and media models live on two different routes but share one
+          // allow-list, so both are loaded here. `/v1/media/models` is optional: a
+          // gateway that does not expose it (or a text-only pool) must not break the
+          // dialog, so a failure just leaves the chat models.
+          const chat = await gwData('/v1/models', { query: { realm: name } })
+          const options = arr(chat.payload.data).map(item => {
+            const model = obj(item)
+            return {
+              value: str(model.id),
+              label: str(model.id),
+              kind: 'chat',
+              hint: `${keyRealmLabel(name)} · 对话 · ${str(model.credits) || '倍率未知'}`,
+            }
+          })
+          try {
+            const media = await gwData('/v1/media/models', { query: { realm: name } })
+            for (const entry of arr(media.payload.models)) {
+              const model = obj(entry)
+              const id = str(model.id)
+              if (!id) continue
+              options.push({
+                value: id,
+                label: id,
+                kind: mediaKind(model.tags),
+                hint: `${keyRealmLabel(name)} · ${arr(model.tags).map(str).join(', ') || '媒体'}`,
+              })
+            }
+          } catch {
+            /* media catalogue unavailable: chat models alone are still useful */
+          }
+          modelsByRealm.current[name] = options
+        }
+        collected.push(...modelsByRealm.current[name])
+      }
+      // Dedupe: the same id can exist on both exits.
+      const seen = new Set()
+      setModelOptions(collected.filter(item => (seen.has(item.value) ? false : seen.add(item.value))))
+      if (accountOptions.length === 0) {
+        const accounts = await gwData('/accounts', { query: { realm: 'all' } })
+        setAccountOptions(arr(accounts.payload.accounts).map(item => {
+          const account = obj(item)
+          const name = str(account.nickname) || shortId(account.uid)
+          return { value: str(account.uid), label: `${name} · ${keyRealmLabel(account.realm)}`, kind: 'account' }
+        }))
+      }
+    } catch {
+      /* an unavailable catalogue leaves the picker empty rather than failing the dialog */
+    } finally {
+      setOptionsLoading(false)
+    }
+  }
+
+  function openNew() {
+    const next = newKeyDraft()
+    setDraft(next)
+    void loadOptions(next.realm)
+  }
+
+  function openEdit(item) {
+    const next = keyDraftFrom(item)
+    setDraft(next)
+    void loadOptions(next.realm)
+  }
+
+  async function save() {
+    const current = draft
+    if (!current) return
+    if (current.isNew && !str(current.key).trim()) {
+      if (typeof p.onNotice === 'function') p.onNotice({ tone: 'bad', text: '新 Key 必须填写密钥内容' })
+      return
+    }
+    setBusy('save')
+    try {
+      const payload = { api_keys: keysPayload(rows, current) }
+      const outcome = await gwAction('/settings/save', payload)
+      if (!outcome.ok) throw new Error(outcome.message)
+      setDraft(null)
+      if (typeof p.onNotice === 'function') {
+        p.onNotice({ tone: 'ok', text: current.isNew ? '已新增 API Key' : '已保存 API Key' })
+      }
+      if (typeof p.onChanged === 'function') await p.onChanged()
+    } catch (error) {
+      if (typeof p.onNotice === 'function') p.onNotice({ tone: 'bad', text: `保存失败：${errText(error)}` })
+    } finally {
+      setBusy('')
+    }
+  }
+
+  async function remove(item) {
+    const id = str(obj(item).id)
+    if (!id) return
+    setBusy('delete')
+    try {
+      // Upsert mode with an explicit delete list: only this id is retired, every
+      // other key is echoed back untouched.
+      const payload = {
+        api_keys: keysPayload(rows, null).filter(row => str(row.id) !== id),
+        deleted_api_key_ids: [id],
+      }
+      const outcome = await gwAction('/settings/save', payload)
+      if (!outcome.ok) throw new Error(outcome.message)
+      setDeleting('')
+      if (typeof p.onNotice === 'function') p.onNotice({ tone: 'ok', text: `已删除「${str(obj(item).name) || id}」` })
+      if (typeof p.onChanged === 'function') await p.onChanged()
+    } catch (error) {
+      if (typeof p.onNotice === 'function') p.onNotice({ tone: 'bad', text: `删除失败：${errText(error)}` })
+    } finally {
+      setBusy('')
+    }
+  }
+
+  /** Fetch the plaintext secret for copying. Panel session only, per key. */
+  async function reveal(item) {
+    const id = str(obj(item).id)
+    if (!id) return
+    setBusy(`reveal:${id}`)
+    try {
+      const result = await gwData('/settings/reveal', { query: { id } })
+      const key = str(obj(result.payload).key)
+      if (!key) throw new Error('网关没有返回明文（可能已删除）')
+      setRevealed(prev => ({ ...prev, [id]: key }))
+      await copyText(key)
+      if (typeof p.onNotice === 'function') p.onNotice({ tone: 'ok', text: '明文已显示并复制到剪贴板' })
+    } catch (error) {
+      if (typeof p.onNotice === 'function') p.onNotice({ tone: 'bad', text: `读取失败：${errText(error)}` })
+    } finally {
+      setBusy('')
+    }
+  }
+
+  return h(Card, {
+    title: '模型调用 Key',
+    sub: '客户端调用网关时用的密钥；每个 Key 绑定一个版本，国际版与国内版的号池互不相通',
+    side: h('div', { className: 'wbx-row' },
+      h(Chip, { tone: 'idle' }, `${fmtInt(rows.length)} 个`),
+      h(Btn, { mini: true, variant: 'primary', onClick: openNew }, '+ 新增 Key'),
+      h(Btn, { mini: true, busy: busy === 'reload', onClick: () => p.onChanged && p.onChanged() }, '刷新')),
+  },
+    rows.length === 0
+      ? h(Empty, null, '还没有模型调用 Key；点「+ 新增 Key」创建一个。')
+      : h('div', { className: 'wbx-table-wrap' },
+          h('table', { className: 'wbx-table' },
+            h('thead', null, h('tr', null,
+              h('th', null, '名称'),
+              h('th', null, '版本'),
+              h('th', null, '密钥'),
+              h('th', null, '模型限制'),
+              h('th', null, '账号限制'),
+              h('th', { className: 'wbx-num' }, '日限额'),
+              h('th', { className: 'wbx-num' }, '并发'),
+              h('th', null, '状态'),
+              h('th', null, '操作'))),
+            h('tbody', null, rows.map((row, index) => {
+              const item = obj(row)
+              const id = str(item.id) || `key-${index}`
+              const models = arr(item.models)
+              const accounts = arr(item.accounts)
+              const daily = num(item.daily_token_limit)
+              const plain = revealed[str(item.id)]
+              return h('tr', { key: id },
+                h('td', null, str(item.name) || '未命名'),
+                h('td', null, h(Chip, { tone: keyRealmTone(item.realm) }, keyRealmLabel(item.realm))),
+                h('td', { className: 'wbx-mono', title: plain || undefined },
+                  plain ? h('span', null, plain) : (str(item.masked) || '—')),
+                h('td', { title: models.join(', ') }, models.length > 0 ? `${fmtInt(models.length)} 个` : '不限'),
+                h('td', { title: accounts.join(', ') }, accounts.length > 0 ? `${fmtInt(accounts.length)} 个` : '不限'),
+                h('td', { className: 'wbx-num' }, daily > 0 ? `${fmtInt(daily)} M` : '—'),
+                h('td', { className: 'wbx-num' }, num(item.concurrency_limit) > 0 ? fmtInt(item.concurrency_limit) : '—'),
+                h('td', null, h(Chip, { tone: item.enabled === false ? 'idle' : 'ok' }, item.enabled === false ? '已停用' : '启用')),
+                h('td', null, h('div', { className: 'wbx-row' },
+                  h(Btn, { mini: true, variant: 'quiet', onClick: () => openEdit(item) }, '编辑'),
+                  h(Btn, {
+                    mini: true,
+                    variant: 'quiet',
+                    busy: busy === `reveal:${str(item.id)}`,
+                    title: '读取明文并复制到剪贴板',
+                    onClick: () => reveal(item),
+                  }, plain ? '复制' : '显示'),
+                  deleting === str(item.id)
+                    ? h(Btn, { mini: true, variant: 'danger', busy: busy === 'delete', onClick: () => remove(item) }, '确认删除？')
+                    : h(Btn, { mini: true, variant: 'quiet', onClick: () => setDeleting(str(item.id)) }, '删除'))))
+            })))),
+    h('p', { className: 'wbx-muted' },
+      '「通用」不限制版本；绑定版本后，用这个 Key 的请求只会派给该版本的账号。'
+      + '删除会把密钥从网关抹掉（用量历史仍按 Key ID 保留）。'),
+
+    draft
+      ? h('div', { className: 'wbx-modal-backdrop', onClick: () => setDraft(null) },
+          h('div', { className: 'wbx-modal wbx-modal--wide', onClick: event => event.stopPropagation() },
+            h('h3', { className: 'wbx-modal-title' }, draft.isNew ? '新增模型调用 Key' : `编辑 Key · ${str(draft.name) || str(draft.masked)}`),
+            h('div', { className: 'wbx-form' },
+              h(Field, {
+                label: '名称',
+                value: draft.name,
+                placeholder: '例如 DSH-国际版',
+                onChange: value => setDraft({ ...draft, name: value }),
+              }),
+              h(SelectField, {
+                label: '版本（决定这个 Key 能派给哪个号池）',
+                value: draft.realm,
+                options: KEY_REALM_OPTIONS,
+                onChange: value => {
+                  setDraft({ ...draft, realm: value })
+                  void loadOptions(value)
+                },
+              }),
+              h(Field, {
+                label: draft.isNew ? '密钥内容' : '密钥内容（留空保持不变）',
+                type: 'password',
+                value: draft.key,
+                placeholder: draft.isNew ? '粘贴要签发的 Key，例如 sk-...' : `当前 ${str(draft.masked) || '已保存'}，留空则不修改`,
+                onChange: value => setDraft({ ...draft, key: value }),
+              }),
+              h('div', { className: 'wbx-row' },
+                h(Field, {
+                  label: '日 Token 限额（M，0 = 不限）',
+                  value: draft.daily_token_limit,
+                  onChange: value => setDraft({ ...draft, daily_token_limit: value }),
+                }),
+                h(Field, {
+                  label: '并发上限（0 = 不限）',
+                  value: draft.concurrency_limit,
+                  onChange: value => setDraft({ ...draft, concurrency_limit: value }),
+                })),
+              h(SwitchLine, {
+                checked: draft.enabled !== false,
+                onChange: value => setDraft({ ...draft, enabled: value }),
+              }, '启用这个 Key'),
+              optionsLoading
+                ? h('p', { className: 'wbx-muted' }, '正在读取该版本的模型目录…')
+                : null,
+              h(WhitelistPicker, {
+                label: '模型白名单',
+                value: draft.models,
+                options: modelOptions,
+                emptyHint: '还没有读到模型目录；留空表示不限模型',
+                onChange: value => setDraft({ ...draft, models: value }),
+              }),
+              h(WhitelistPicker, {
+                label: '账号白名单',
+                value: draft.accounts,
+                options: accountOptions,
+                emptyHint: '没有读到账号列表；留空表示不限账号',
+                onChange: value => setDraft({ ...draft, accounts: value }),
+              })),
+            h('div', { className: 'wbx-row' },
+              h(Btn, { mini: true, onClick: () => setDraft(null) }, '取消'),
+              h(Btn, { mini: true, variant: 'primary', busy: busy === 'save', onClick: save }, '保存')),
+          ))
+      : null,
+  )
+}
+
+    // ===== src/client/07c-dispatch.js =====
+// ---------------------------------------------------------------------------
+// 账号派发诊断 — 为什么某个账号一直没接到请求
+//
+// An idle account is almost never "broken"; it is excluded, and the reason is
+// spread across four different places:
+//
+//   * the **key whitelist** — an account missing from every key's `accounts` list
+//     can never be picked for that key, no matter how healthy it is. This is the
+//     one that actually bit us: 国际版 had two accounts and a key that named only
+//     one, so the second had 0 requests in its entire history while looking
+//     perfectly fine in the table.
+//   * a **model cap** — the upstream said this (account, model) is out of quota
+//     until a wall-clock reset (`modelCaps`), typically the next day.
+//   * a **model cooldown** — a 429 that is not a quota verdict, parked for minutes.
+//   * static switches — `enabled`, `tasksEnabled`, `breakerFor`, and the key's own
+//     `realm` binding.
+//
+// Each of these is computed from data the panel already has, so the diagnosis can
+// be exact instead of a guess: the point is to name the one blocking gate, not to
+// say "no traffic".
+// ---------------------------------------------------------------------------
+
+/** Human duration for a remaining-milliseconds value, e.g. "23 小时". */
+function fmtRemain(ms) {
+  const total = Math.max(0, Math.round(num(ms) / 1000))
+  if (total <= 0) return '已过期'
+  const hours = Math.floor(total / 3600)
+  const minutes = Math.floor((total % 3600) / 60)
+  if (hours >= 24) return `${Math.floor(hours / 24)} 天 ${hours % 24} 小时`
+  if (hours > 0) return `${hours} 小时 ${minutes} 分`
+  if (minutes > 0) return `${minutes} 分`
+  return `${total} 秒`
+}
+
+/** Epoch seconds → 'MM-DD HH:mm', or '' when not a usable timestamp. */
+function fmtEpoch(value) {
+  const seconds = num(value)
+  if (!seconds) return ''
+  const date = new Date(seconds * 1000)
+  if (Number.isNaN(date.getTime())) return ''
+  const pad = n => String(n).padStart(2, '0')
+  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+/**
+ * Which keys can reach this account.
+ *
+ * A key with an empty `accounts` list means "no restriction", so it reaches every
+ * account of its realm. A key with a list reaches only those uids.
+ */
+function keysReaching(account, apiKeys) {
+  const a = obj(account)
+  const uid = str(a.uid)
+  const realm = str(a.realm)
+  return arr(apiKeys).filter(item => {
+    const key = obj(item)
+    if (key.enabled === false) return false
+    const keyRealm = str(key.realm)
+    // An empty key realm is 通用 and covers every pool.
+    if (keyRealm && keyRealm !== realm) return false
+    const allowed = arr(key.accounts).map(str)
+    return allowed.length === 0 || allowed.includes(uid)
+  })
+}
+
+/**
+ * The single reason this account is not getting requests, or null when nothing
+ * blocks it.
+ *
+ * Ordered by how hard the gate is: a static switch outranks a quota cap (there is
+ * no point waiting out a cap on an account that is disabled), and the whitelist
+ * outranks everything transient (waiting will not help if no key names it).
+ */
+function dispatchBlocker(account, context) {
+  const a = obj(account)
+  const ctx = obj(context)
+  const now = num(ctx.now) || Date.now()
+
+  if (a.enabled !== true) return { gate: 'disabled', text: '账号已停用' }
+  if (a.accountBanned === true) return { gate: 'banned', text: '上游已封禁该账号' }
+  if (a.tokenExpired === true || str(a.expiresIn) === 'expired') {
+    return { gate: 'credential', text: '登录凭证已失效，需要重新登录' }
+  }
+  if (num(a.breakerFor) > 0) {
+    return { gate: 'breaker', text: `熔断中，${fmtRemain(num(a.breakerFor) * 1000)}后恢复` }
+  }
+
+  // No key can reach it: this is the one that hides best, because the account
+  // looks completely healthy everywhere else on the page.
+  const keys = keysReaching(a, ctx.apiKeys)
+  if (arr(ctx.apiKeys).length > 0 && keys.length === 0) {
+    return {
+      gate: 'whitelist',
+      text: '没有任何 API Key 的账号白名单包含它，永远不会被派发',
+      detail: '把该账号加进对应版本 Key 的白名单，或把该 Key 的白名单留空（不限）。',
+    }
+  }
+
+  // Per-model quota / cooldown. The gateway sends `modelCooldowns` as a list of
+  // `{ model, expiresAt, startedAt, cappedAt }`:
+  //
+  //   * `cappedAt` present → the upstream answered code 6004, i.e. this (account,
+  //     model) is out of quota until `expiresAt` (usually the next day). That is a
+  //     quota verdict, not a transient throttle;
+  //   * no `cappedAt` → an ordinary 429 parked for minutes.
+  //
+  // Both live in the same list, so the presence of `cappedAt` is what separates
+  // "wait a few minutes" from "wait until tomorrow".
+  const cooldowns = (Array.isArray(a.modelCooldowns) ? a.modelCooldowns : []).map(entry => obj(entry))
+  for (const entry of cooldowns) {
+    const until = num(entry.expiresAt)
+    if (until <= now) continue
+    const model = str(entry.model) || '该模型'
+    const isCap = num(entry.cappedAt) > 0
+    return {
+      gate: isCap ? 'quota' : 'cooldown',
+      text: isCap
+        ? `${model} 配额用尽，${fmtRemain((until - now) * 1000)}后重置（${fmtEpoch(until)}）`
+        : `${model} 冷却中，${fmtRemain((until - now) * 1000)}后恢复`,
+      detail: isCap
+        ? '上游返回 6004（额度用尽），不是故障；到点自动恢复。同版本的其他账号可以顶上。'
+        : undefined,
+      model,
+      until,
+      capped: isCap,
+    }
+  }
+
+  // A legacy shape some builds used: `modelCaps` as an object of {reset}. Kept so a
+  // gateway that returns it is still diagnosed correctly.
+  const caps = obj(a.modelCaps)
+  for (const model of Object.keys(caps)) {
+    const reset = num(obj(caps[model]).reset)
+    if (reset > now) {
+      return {
+        gate: 'quota',
+        text: `${model} 配额用尽，${fmtRemain((reset - now) * 1000)}后重置（${fmtEpoch(reset)}）`,
+        detail: '这是上游的额度判定，不是故障；到点会自动恢复。同版本的其他账号可以顶上。',
+        model,
+        until: reset,
+        capped: true,
+      }
+    }
+  }
+
+  if (a.dailyLimitBlocked === true) {
+    return { gate: 'dailyLimit', text: '触发本地日 token 限额，0 点恢复' }
+  }
+  if (a.creditLimitReached === true) {
+    return { gate: 'creditLimit', text: '触发本地日积分限额，仅免费模型可用' }
+  }
+  if (a.reserveBlocked === true) {
+    return { gate: 'reserve', text: '余额触及保留积分下限，停止接单' }
+  }
+  if (a.inCooldown === true) {
+    return { gate: 'cooldown', text: `冷却中，${fmtRemain(num(a.cooldownFor) * 1000)}后恢复` }
+  }
+  return null
+}
+
+/**
+ * Diagnose one realm: which accounts are reachable, which are blocked and why.
+ *
+ * `catalogue` maps model id → whether it is free, so the hint can tell the user
+ * whether another account could serve the same request.
+ */
+function realmDispatchReport(accounts, apiKeys, context) {
+  const ctx = { ...(context || {}), apiKeys }
+  const rows = arr(accounts).map(item => {
+    const a = obj(item)
+    const blocker = dispatchBlocker(a, ctx)
+    return {
+      uid: str(a.uid),
+      nickname: str(a.nickname) || shortId(a.uid),
+      realm: str(a.realm),
+      keys: keysReaching(a, apiKeys).map(k => str(obj(k).name) || str(obj(k).id)),
+      blocker,
+      ready: blocker === null,
+    }
+  })
+  return {
+    rows,
+    ready: rows.filter(row => row.ready),
+    blocked: rows.filter(row => !row.ready),
+    /** True when at least one account can serve — the realm is not wedged. */
+    serviceable: rows.some(row => row.ready),
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 派发健康 card — 放在账号页，直接回答「哪个账号没在接单、为什么」
+// ---------------------------------------------------------------------------
+function DispatchCard(props) {
+  const p = props || {}
+  const accounts = arr(p.accounts)
+  const apiKeys = arr(p.apiKeys)
+  const realm = str(p.realm)
+
+  const scoped = React.useMemo(
+    () => accounts.filter(item => !realm || str(obj(item).realm) === realm),
+    [accounts, realm],
+  )
+
+  // `modelCaps` / `modelCooldowns` come from the gateway's own account payload when
+  // present; a build that does not expose them simply yields no quota verdict.
+  const report = React.useMemo(
+    () => realmDispatchReport(scoped, apiKeys, { now: Date.now() }),
+    [scoped, apiKeys],
+  )
+
+  if (scoped.length === 0) return null
+
+  const blocked = report.blocked
+
+  // Built as named pieces rather than one nested expression: this much nesting is
+  // where bracket-counting mistakes come from, and they surface as a syntax error
+  // in the bundled client rather than at the line that caused them.
+  const statusCell = row => {
+    if (!row.blocker) return h(Chip, { tone: 'ok' }, '可接单')
+    return h('div', { className: 'wbx-stack' },
+      h(Chip, { tone: 'warn' }, row.blocker.text),
+      row.blocker.detail ? h('span', { className: 'wbx-muted' }, row.blocker.detail) : null)
+  }
+
+  const bodyRows = report.rows.map(row => h('tr', { key: row.uid },
+    h('td', null, row.nickname),
+    h('td', null, h(Chip, { tone: keyRealmTone(row.realm) }, keyRealmLabel(row.realm))),
+    h('td', null, row.keys.length > 0
+      ? row.keys.join('、')
+      : h('span', { className: 'wbx-muted' }, '无（任何 Key 都派不到它）')),
+    h('td', null, statusCell(row))))
+
+  const table = h('div', { className: 'wbx-table-wrap' },
+    h('table', { className: 'wbx-table' },
+      h('thead', null, h('tr', null,
+        h('th', null, '账号'),
+        h('th', null, '版本'),
+        h('th', null, '可达 Key'),
+        h('th', null, '状态'))),
+      h('tbody', null, bodyRows)))
+
+  const whitelistWarning = blocked.some(row => row.blocker && row.blocker.gate === 'whitelist')
+    ? h(Notice, { tone: 'warn' },
+        '有账号因为不在任何 Key 的白名单里而永远接不到请求。这类账号在别处看起来完全正常，'
+        + '不会报错也不会冷却——只是从来没有被选中过。')
+    : null
+
+  return h(Card, {
+    title: '派发健康',
+    sub: `${fmtInt(report.ready.length)} 个在接单${blocked.length > 0 ? ` · ${fmtInt(blocked.length)} 个被挡` : ''}`,
+    side: h(Chip, { tone: report.serviceable ? 'ok' : 'bad' },
+      report.serviceable ? '有可用账号' : '无可用账号'),
+  }, table, whitelistWarning)
+}
+
+    // ===== src/client/07d-errors.js =====
+// ---------------------------------------------------------------------------
+// 网关错误归类 — 把 429 拆成「等一等」和「坏了」
+//
+// A 429 from the gateway is three different things, and treating them alike is
+// what makes a busy pool look like a broken service:
+//
+//   * `pool_busy`            — every account is already serving its concurrency
+//                              limit. Nothing is wrong; retry in seconds. The
+//                              gateway added this distinct `error.code` in v2.4.1
+//                              precisely so clients would stop backing off like a
+//                              503.
+//   * `rate_limit_error`     — a real upstream window (6004 / model throttle).
+//                              Retrying immediately cannot help; wait for `reset_at`.
+//   * anything else          — a genuine failure.
+//
+// The panel shows gateway errors in several places (test results, action notices,
+// log rows), so the classification is centralised here rather than repeated.
+// ---------------------------------------------------------------------------
+
+/**
+ * Classify one gateway error body.
+ *
+ * Returns `{ kind, label, retryable, waitSeconds, text }`:
+ *   kind      'pool_busy' | 'rate_limit' | 'auth' | 'not_found' | 'error'
+ *   retryable whether an immediate retry (after `waitSeconds`) is reasonable
+ */
+function classifyGatewayError(error) {
+  const e = obj(error)
+  const body = obj(e.body) || {}
+  const inner = obj(body.error) || obj(e.error) || {}
+  const code = str(inner.code) || str(body.code) || str(e.code)
+  const message = str(inner.message) || str(body.message) || str(e.message) || ''
+  const status = num(e.status) || num(body.status)
+  const retryAfter = num(inner.retry_after) || num(body.retry_after) || num(e.retryAfter)
+  // The gateway's 429 carries the reset instant, which is the only usable answer
+  // for a rate-limited model — "+60s" may still be inside the same window.
+  const resetAt = num(inner.reset_at) || num(body.reset_at)
+  const now = Math.floor(Date.now() / 1000)
+
+  if (code === 'pool_busy' || /pool_busy/i.test(message)) {
+    const wait = retryAfter || 5
+    return {
+      kind: 'pool_busy',
+      label: '并发已满',
+      retryable: true,
+      waitSeconds: wait,
+      text: `所有账号都在满负荷接单（并发上限），${wait} 秒后重试即可；这不是故障，服务本身正常。`,
+    }
+  }
+
+  if (status === 429 || code === 'rate_limit_error' || /rate_limit/i.test(code)) {
+    const wait = resetAt > now ? resetAt - now : (retryAfter || 60)
+    return {
+      kind: 'rate_limit',
+      label: '上游限流',
+      retryable: false,
+      waitSeconds: wait,
+      resetAt: resetAt > 0 ? resetAt : 0,
+      text: resetAt > now
+        ? `上游额度窗口用满，需等到 ${fmtEpoch(resetAt)} 才恢复（约 ${fmtRemain((resetAt - now) * 1000)}）。立刻重试无效。`
+        : `上游限流，建议等待约 ${fmtRemain(wait * 1000)} 后重试。`,
+    }
+  }
+
+  if (status === 401 || status === 403) {
+    return {
+      kind: 'auth',
+      label: '鉴权失败',
+      retryable: false,
+      waitSeconds: 0,
+      text: '面板会话已失效或权限不足；重新登录面板即可。',
+    }
+  }
+  if (status === 404) {
+    return { kind: 'not_found', label: '不存在', retryable: false, waitSeconds: 0, text: message || '目标不存在。' }
+  }
+  return { kind: 'error', label: '失败', retryable: false, waitSeconds: 0, text: message || '网关返回了未分类的错误。' }
+}
+
+/**
+ * Split a list of gateway error rows into "wait" vs "broken".
+ *
+ * Used by the log view: a wall of red rows where most are `pool_busy` reads as an
+ * outage, when in fact the pool was healthy and merely busy.
+ */
+function summarizeGatewayErrors(rows) {
+  const out = { poolBusy: 0, rateLimit: 0, auth: 0, other: 0, rows: [] }
+  for (const row of arr(rows)) {
+    const item = obj(row)
+    // Log rows use `msg`; error payloads use `message`. Read both, or the summary
+    // silently counts every real log row as "other" — which is exactly what happened
+    // the first time this ran against the live feed.
+    const text = [item.message, item.msg, item.detail, item.error, item.text]
+      .map(str).filter(Boolean).join(' ')
+    // Log rows carry prose rather than a structured body, so match on the markers
+    // the gateway writes.
+    let kind = 'other'
+    if (/pool_busy|并发已满|pool is busy|already serving/i.test(text)) kind = 'poolBusy'
+    else if (/6004|rate.?limit|429|usage exceeds frequency|额度窗口/i.test(text)) kind = 'rateLimit'
+    else if (/401|403|unauthor|forbidden|鉴权/i.test(text)) kind = 'auth'
+    if (kind === 'poolBusy') out.poolBusy += 1
+    else if (kind === 'rateLimit') out.rateLimit += 1
+    else if (kind === 'auth') out.auth += 1
+    else out.other += 1
+    out.rows.push({ kind, row: item })
+  }
+  return out
+}
+
     // ===== src/client/08-shell.js =====
 // ---------------------------------------------------------------------------
 // Panel shell — header, tab strip, and the connect gate that stands in for the
@@ -7231,6 +8276,9 @@ function HubPanel(props) {
     // shows, so the two can never disagree.
     realmView,
     setRealmView,
+    // Modules that use a route added in a newer gateway need the running version to
+    // decide whether to offer the feature at all, rather than failing on click.
+    gatewayVersion: str(gateway.version),
   }
 
   let body

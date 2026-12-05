@@ -313,27 +313,13 @@ function SettingsModule(props) {
           ),
     ),
 
-    h(Card, { title: 'API Key', sub: apiKeys.length > 0 ? `${fmtInt(apiKeys.length)} 个` : '' },
-      apiKeys.length === 0
-        ? (gatewaySettings.data ? h(Empty, null, '网关未返回 API Key 列表（可能未登录或未启用多 Key）') : h(Skeleton, { rows: 2 }))
-        : h('div', { className: 'wbx-table-wrap' },
-            h('table', { className: 'wbx-table' },
-              h('thead', null, h('tr', null,
-                h('th', null, '名称'), h('th', null, '出口'), h('th', null, '密钥'),
-                h('th', null, '模型限制'), h('th', { className: 'wbx-num' }, '并发'), h('th', null, '状态'))),
-              h('tbody', null, apiKeys.map((row, index) => {
-                const item = obj(row)
-                const models = arr(item.models)
-                return h('tr', { key: str(item.id) || index },
-                  h('td', null, str(item.name) || '—'),
-                  h('td', null, str(item.realm) || '通用'),
-                  h('td', { className: 'wbx-mono' }, str(item.masked) || '—'),
-                  h('td', { title: models.join(', ') }, models.length > 0 ? models.join(', ') : '不限'),
-                  h('td', { className: 'wbx-num' }, num(item.concurrency_limit) > 0 ? fmtInt(item.concurrency_limit) : '—'),
-                  h('td', null, h(Chip, { tone: item.enabled === false ? 'idle' : 'ok' }, item.enabled === false ? '已停用' : '启用')))
-              })))),
-      h('p', { className: 'wbx-muted' }, 'API Key 的增删改在网关原看板「设置」页完成；这里只读展示，避免两处并发写入互相覆盖。'),
-    ),
+    // 模型调用 Key 的增删改（含国际版 / 国内版绑定）在 07b-keys.js 里，
+    // 因为它的保存契约是 upsert，需要独立成组件才能保证「不误删」。
+    h(ApiKeysCard, {
+      apiKeys,
+      onNotice: setNotice,
+      onChanged: () => gatewaySettings.reload(),
+    }),
   )
 }
 
@@ -444,6 +430,20 @@ function LogsModule(props) {
         h(Chip, { tone: counts.WARN > 0 ? 'warn' : undefined }, `警告 ${fmtInt(counts.WARN)}`),
         h(Chip, null, `信息 ${fmtInt(counts.INFO)}`),
       ),
+
+      // A wall of ERROR rows reads as an outage. Most 429s are the pool being busy
+      // or an upstream window resetting, and neither is a fault — so say which is
+      // which before the user starts hunting a bug that is not there.
+      (() => {
+        const summary = summarizeGatewayErrors(items.filter(row => str(obj(row).level).toUpperCase() === 'ERROR'))
+        const busy = summary.poolBusy
+        const limited = summary.rateLimit
+        if (busy === 0 && limited === 0) return null
+        return h('div', { className: 'wbx-row' },
+          busy > 0 ? h(Chip, { tone: 'warn' }, `${fmtInt(busy)} 条并发已满（正常，稍后重试）`) : null,
+          limited > 0 ? h(Chip, { tone: 'idle' }, `${fmtInt(limited)} 条上游限流（等到重置时刻）`) : null,
+          h('span', { className: 'wbx-muted' }, '这两类都不是故障。'))
+      })(),
 
       items.length === 0
         ? (logs.loading ? h(Skeleton, { rows: 4 }) : h(Empty, null, '没有匹配的日志'))

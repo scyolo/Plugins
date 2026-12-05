@@ -361,6 +361,13 @@ const CSS = `
 .wbx-modal-backdrop{position:fixed;inset:0;background:color-mix(in srgb,var(--wbx-text) 34%,transparent);display:flex;align-items:center;justify-content:center;padding:24px;z-index:60}
 .wbx-modal{width:min(560px,100%);max-height:82vh;overflow:auto;background:var(--wbx-surface-card);border:1px solid var(--wbx-border);border-radius:14px;padding:16px 18px;display:flex;flex-direction:column;gap:12px;box-shadow:0 12px 40px color-mix(in srgb,var(--wbx-text) 22%,transparent)}
 .wbx-modal-title{margin:0;font-size:14px;font-weight:600;color:var(--wbx-text)}
+.wbx-modal--wide{width:min(760px,100%)}
+.wbx-whitelist{max-height:200px;overflow:auto;display:flex;flex-direction:column;gap:8px;padding:8px 10px;border:1px solid var(--wbx-border);border-radius:8px;background:var(--wbx-surface-inset)}
+.wbx-whitelist-group{display:flex;flex-direction:column;gap:4px}
+.wbx-whitelist-head{display:flex;align-items:center;gap:6px;font-size:11px}
+.wbx-whitelist-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:4px 10px}
+.wbx-whitelist-item{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--wbx-text);cursor:pointer;user-select:none;min-width:0}
+.wbx-whitelist-item span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wbx-textarea{width:100%;height:auto;min-height:130px;padding:9px 10px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;line-height:1.5;resize:vertical;border-radius:8px;border:1px solid var(--wbx-border-strong);background:var(--wbx-surface-inset);color:var(--wbx-text)}
 
 /* ---- 网关模型页：页头 ---- */

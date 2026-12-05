@@ -141,6 +141,9 @@ function HubPanel(props) {
     // shows, so the two can never disagree.
     realmView,
     setRealmView,
+    // Modules that use a route added in a newer gateway need the running version to
+    // decide whether to offer the feature at all, rather than failing on click.
+    gatewayVersion: str(gateway.version),
   }
 
   let body
