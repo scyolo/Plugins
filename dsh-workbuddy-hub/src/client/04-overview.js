@@ -470,9 +470,19 @@ function OverviewModule(props) {
               h('tbody', null, visibleRows.map((row, index) => {
                 const item = obj(row)
                 const accountName = nicknameOf.get(str(item.account)) || str(item.account).slice(0, 8)
+                const fallback = fallbackNote(item)
                 return h('tr', { key: `${str(item.at)}-${index}` },
                   h('td', { className: 'wbx-mono', title: fmtTime(item.at) }, fmtTime(item.at)),
-                  h('td', { title: str(item.model) }, str(item.model) || '—'),
+                  h('td', { title: str(item.model) },
+                    str(item.model) || '—',
+                    fallback
+                      ? h('span', {
+                          className: 'wbx-mini-chip',
+                          'data-tone': 'warn',
+                          title: `原请求模型 ${fallback.from}，本次由 ${fallback.to} 服务`,
+                          style: { marginLeft: '5px' },
+                        }, '降级')
+                      : null),
                   h('td', { title: str(item.account) }, accountName || '—'),
                   h('td', { title: str(item.key_name) || str(item.key) }, str(item.key_name) || str(item.key) || '—'),
                   h('td', { title: str(item.proxy_exit) }, str(item.proxy_exit) || '—'),

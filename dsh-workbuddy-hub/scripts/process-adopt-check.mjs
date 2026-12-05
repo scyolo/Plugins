@@ -52,7 +52,9 @@ function configuredGatewayDir() {
     const raw = JSON.parse(fs.readFileSync(configPath, 'utf8'))
     return String(raw.gatewayDir || '')
   } catch {
-    return ''
+    // No saved config: fall back to the same discovery the plugin itself uses, so
+    // this check never needs a hard-coded personal path to run.
+    return String(process.env.WB_GATEWAY_DIR || '')
   }
 }
 

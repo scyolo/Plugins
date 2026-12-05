@@ -56,6 +56,58 @@ function hourlyBuckets(rows) {
   return { buckets, counts, labels }
 }
 
+/**
+ * One percentile row of `/usage/perf`, as label/value pairs.
+ *
+ * The gateway computes this server-side from the tail of its usage log, so the
+ * numbers cover more rows than a single page of `/usage/recent` and are the same
+ * ones its own dashboard shows. Every field is optional: a build that predates
+ * the route answers 404 and the whole card is simply not rendered.
+ */
+function perfRows(perf) {
+  const data = obj(perf)
+  const rows = []
+  const push = (label, block, unit, note) => {
+    const item = obj(block)
+    if (num(item.samples) === 0 && num(item.avg) === 0) return
+    rows.push({
+      label,
+      unit: unit || '',
+      note: note || '',
+      p50: num(item.p50),
+      p90: num(item.p90),
+      p99: num(item.p99),
+      max: num(item.max),
+      avg: num(item.avg),
+    })
+  }
+  push('首字延迟 TTFT', data.ttft_ms, 'ms')
+  push('生成耗时', data.generation_ms, 'ms')
+  push('总耗时', data.wall_ms, 'ms')
+  push('输出速度', data.tokens_per_sec, 'tok/s')
+  if (obj(data.cache_hit_pct).samples !== undefined) push('缓存命中', data.cache_hit_pct, '%')
+  return {
+    rows,
+    sampled: num(data.sampled),
+    sampleFrom: num(data.sample_from),
+    sampleCapped: data.sample_capped === true,
+    successRate: data.success_rate_pct === null || data.success_rate_pct === undefined
+      ? null
+      : num(data.success_rate_pct),
+    success: num(data.success),
+    errors: num(data.errors),
+  }
+}
+
+/** One latency/count value with the unit the gateway reported for it. */
+function fmtMetric(value, unit) {
+  const n = num(value)
+  if (!Number.isFinite(n) || n === 0) return '—'
+  if (unit === '%') return fmtPct(n)
+  if (unit === 'tok/s') return n.toLocaleString(LOCALE, { maximumFractionDigits: 1 })
+  return `${Math.round(n).toLocaleString(LOCALE)} ${unit}`.trim()
+}
+
 function UsageModule(props) {
   const p = props || {}
   const pollMs = Math.max(5, num(p.pollSeconds) || 15) * 1000
@@ -84,6 +136,19 @@ function UsageModule(props) {
   }, [realmScope, limit, page, outcome, account, model, keyFilter], 0)
   const byAccount = useLoader(async () => (await gwData('/usage/by-account')).payload, [], pollMs * 4)
   const remaining = useLoader(async () => (await gwData('/usage/remaining')).payload, [], pollMs * 4)
+  // Both of these are newer gateway routes. They are loaded through a probe that
+  // answers `null` on 404 so a v2.1.x gateway simply renders fewer cards instead
+  // of showing a permanent red "读取失败" banner for a feature it never had.
+  const perf = useLoader(async () => {
+    const result = await gwData('/usage/perf', { query: { sample: 2000 } })
+    if (!result.ok) return null
+    return obj(result.payload)
+  }, [], pollMs * 6)
+  const creditTrend = useLoader(async () => {
+    const result = await gwData('/usage/model-credit-trend', { query: { days: 14 } })
+    if (!result.ok) return null
+    return obj(result.payload)
+  }, [], pollMs * 10)
 
   // A realm switch invalidates every filter chosen against the previous one.
   React.useEffect(() => {
@@ -142,6 +207,37 @@ function UsageModule(props) {
   }, [sampleRows])
 
   const serverByAccount = arr(byAccount.data && (byAccount.data.accounts || byAccount.data))
+
+  // ---- 性能分位（/usage/perf，v2.2+） --------------------------------------
+  const perfData = perf.data ? perfRows(perf.data) : null
+  // ---- 积分换算趋势（/usage/model-credit-trend，v2.3.0） -------------------
+  const trendDates = arr(obj(creditTrend.data).dates)
+  const trendModels = arr(obj(creditTrend.data).models)
+  const trendTop = React.useMemo(() => {
+    // The gateway orders models by total tokens already; five keep the card
+    // readable while still covering the models that actually ran.
+    return trendModels.slice(0, 5).map(row => {
+      const item = obj(row)
+      const points = arr(item.points)
+      const byDate = new Map()
+      for (const point of points) {
+        const entry = obj(point)
+        if (str(entry.date)) byDate.set(str(entry.date), entry)
+      }
+      const values = trendDates.map(date => {
+        const entry = byDate.get(str(date))
+        return entry ? num(entry.credits_per_100m_tokens) : 0
+      })
+      return {
+        model: str(item.model),
+        values,
+        totalTokens: points.reduce((sum, point) => sum + num(obj(point).tokens), 0),
+        totalCredits: points.reduce((sum, point) => sum + num(obj(point).credits), 0),
+        samples: points.reduce((sum, point) => sum + num(obj(point).samples), 0),
+      }
+    })
+  }, [trendModels, trendDates])
+  const trendLabels = trendDates.map(date => str(date).slice(5))
 
   return h('div', { className: 'wbx-stack' },
     sample.error ? h(Notice, { tone: 'bad' }, `用量读取失败：${sample.error}`) : null,
@@ -246,9 +342,19 @@ function UsageModule(props) {
                 h('th', { className: 'wbx-num' }, '耗时'), h('th', null, '结果'))),
               h('tbody', null, pageRows.map((row, index) => {
                 const item = obj(row)
+                const fallback = fallbackNote(item)
                 return h('tr', { key: `${str(item.at)}-${index}` },
                   h('td', { className: 'wbx-mono', title: fmtTime(item.at) }, fmtTime(item.at)),
-                  h('td', { title: str(item.model) }, str(item.model) || '—'),
+                  h('td', { title: str(item.model) },
+                    str(item.model) || '—',
+                    fallback
+                      ? h('span', {
+                          className: 'wbx-mini-chip',
+                          'data-tone': 'warn',
+                          title: `原请求模型 ${fallback.from}，本次由 ${fallback.to} 服务`,
+                          style: { marginLeft: '5px' },
+                        }, '降级')
+                      : null),
                   h('td', { title: str(item.account) }, str(item.account) || '—'),
                   h('td', { title: str(item.key_name) || str(item.key) }, str(item.key_name) || str(item.key) || '—'),
                   h('td', { className: 'wbx-num' }, `${fmtCompact(item.prompt_tokens)} / ${fmtCompact(item.completion_tokens)}`),
@@ -263,6 +369,73 @@ function UsageModule(props) {
         h(Btn, { mini: true, disabled: page >= totalPages, onClick: () => setPage(page + 1) }, '下一页'),
       ),
     ),
+
+    // ================= 性能分位（网关侧计算，覆盖比一页明细更多的行） =====
+    perfData && perfData.rows.length > 0
+      ? h(Card, {
+          title: '性能分位',
+          sub: `网关侧统计 · 采样 ${fmtInt(perfData.sampled)} 行${perfData.sampleCapped ? '（只覆盖最新的这些请求）' : ''}`,
+          side: h('div', { className: 'wbx-row' },
+            perfData.successRate !== null
+              ? h(Chip, { tone: perfData.successRate >= 99 ? 'ok' : 'warn' }, `成功率 ${fmtPct(perfData.successRate)}`)
+              : null,
+            h(Btn, { mini: true, busy: perf.loading, onClick: () => perf.reload() }, '刷新')),
+        },
+          h('div', { className: 'wbx-table-wrap' },
+            h('table', { className: 'wbx-table' },
+              h('thead', null, h('tr', null,
+                h('th', null, '指标'), h('th', { className: 'wbx-num' }, '平均'),
+                h('th', { className: 'wbx-num' }, 'P50'), h('th', { className: 'wbx-num' }, 'P90'),
+                h('th', { className: 'wbx-num' }, 'P99'), h('th', { className: 'wbx-num' }, '最大'))),
+              h('tbody', null, perfData.rows.map(row => h('tr', { key: row.label },
+                h('td', null, row.label, h('span', { className: 'wbx-muted' }, ` · ${row.unit}`)),
+                h('td', { className: 'wbx-num' }, fmtMetric(row.avg, row.unit)),
+                h('td', { className: 'wbx-num' }, fmtMetric(row.p50, row.unit)),
+                h('td', { className: 'wbx-num' }, fmtMetric(row.p90, row.unit)),
+                h('td', { className: 'wbx-num' }, fmtMetric(row.p99, row.unit)),
+                h('td', { className: 'wbx-num' }, fmtMetric(row.max, row.unit))))))),
+          h('p', { className: 'wbx-muted' },
+            '网关从用量日志尾部采样后计算，与它自己的看板同源；成功率只看这批采样行。'),
+        )
+      : (perf.error ? h(Notice, { tone: 'warn' }, `性能分位不可用：${perf.error}`) : null),
+
+    // ================= 积分换算（每 100M Token 消耗） =====================
+    trendTop.length > 0 && trendDates.length > 0
+      ? h(Card, {
+          title: '积分换算趋势',
+          sub: `每 100M Token 实际扣分 · 近 ${fmtInt(trendDates.length)} 天 · 仅统计成功且有扣分的文本对话`,
+          side: h(Btn, { mini: true, busy: creditTrend.loading, onClick: () => creditTrend.reload() }, '刷新'),
+        },
+          h(LineChart, {
+            series: trendTop.slice(0, 3).map((row, index) => ({
+              key: row.model,
+              label: row.model,
+              className: index === 1 ? 'wbx-line--alt' : undefined,
+              values: row.values,
+            })),
+            labels: trendLabels,
+            height: 170,
+            legend: true,
+            ariaLabel: '各模型每 100M Token 的积分消耗趋势',
+            emptyText: '该区间没有同时记录 Token 与扣分的成功对话',
+          }),
+          h('div', { className: 'wbx-table-wrap' },
+            h('table', { className: 'wbx-table' },
+              h('thead', null, h('tr', null,
+                h('th', null, '模型'), h('th', { className: 'wbx-num' }, '样本'),
+                h('th', { className: 'wbx-num' }, 'Token'), h('th', { className: 'wbx-num' }, '积分'),
+                h('th', { className: 'wbx-num' }, '每 100M Token'))),
+              h('tbody', null, trendTop.map(row => {
+                const rate = row.totalTokens > 0 ? (row.totalCredits / row.totalTokens) * 100000000 : 0
+                return h('tr', { key: row.model },
+                  h('td', { className: 'wbx-mono', title: row.model }, row.model || '—'),
+                  h('td', { className: 'wbx-num' }, fmtInt(row.samples)),
+                  h('td', { className: 'wbx-num' }, fmtCompact(row.totalTokens)),
+                  h('td', { className: 'wbx-num' }, fmtCredits(row.totalCredits)),
+                  h('td', { className: 'wbx-num' }, rate > 0 ? fmtCredits(rate) : '—'))
+              })))),
+        )
+      : null,
 
     h('div', { className: 'wbx-grid' },
       h(Card, { title: '剩余额度', sub: '来自 /usage/remaining · 按账号与模型' },

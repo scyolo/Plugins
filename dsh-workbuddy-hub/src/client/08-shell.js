@@ -11,6 +11,7 @@ const TABS = [
   { id: 'automation', label: '自动化' },
   { id: 'settings', label: '设置' },
   { id: 'logs', label: '日志' },
+  { id: 'update', label: '更新' },
 ]
 
 /** Shown while the gateway is unreachable or the panel password is wrong. */
@@ -121,12 +122,20 @@ function HubPanel(props) {
   const health = obj(gateway.health)
   const config = obj(statusData.config)
   const pollSeconds = num(config.pollSeconds) || 15
+  /** Discovery is the plugin's own route, so it rides along in `/status`. */
+  const update = obj(statusData.update)
+  const updatePending = update.updateAvailable === true
+    ? str(update.latestVersion)
+    : ''
 
   const ready = gateway.reachable === true && gateway.authenticated === true
 
   const shared = {
     pollSeconds,
     onConfigChange: () => setConfigVersion(v => v + 1),
+    // Cross-tab jumps (e.g. 自动化 → 更新) go through the shell that owns the tab
+    // state, instead of a module guessing at another module's URL or scroll anchor.
+    onOpenTab: id => setTab(id),
     // The realm currently in view is ONE value shared by 总览 and 网关: choosing a
     // realm card on the overview is what decides which catalog the gateway page
     // shows, so the two can never disagree.
@@ -140,6 +149,11 @@ function HubPanel(props) {
   // things a user needs in order to fix an unreachable gateway.
   if (tab === 'settings') {
     body = h(SettingsModule, shared)
+  } else if (tab === 'update') {
+    // 更新 also stays reachable without a panel session: release discovery is the
+    // plugin's own route, and "the gateway is down, is there a newer build that
+    // fixes it?" is a question the user asks precisely then.
+    body = h(UpdatesModule, shared)
   } else if (!ready) {
     body = h(ConnectGate, { status: statusData, onConnected: () => { void status.reload(); setConfigVersion(v => v + 1) } })
   } else if (tab === 'overview') {
@@ -173,6 +187,18 @@ function HubPanel(props) {
           gateway.reachable ? (gateway.authenticated ? '在线' : '未登录') : '离线'),
         realmText ? h(Chip, null, realmText) : null,
         accountText ? h(Chip, null, accountText) : null,
+        // A release the user may want is worth one chip in the header; the 更新 tab
+        // carries the detail. Clicking it opens that tab rather than doing anything.
+        updatePending
+          ? h('button', {
+              type: 'button',
+              className: 'wbx-chip-btn',
+              title: `有新版本 ${updatePending}：打开「更新」页查看发布说明并安装`,
+              // A trailing arrow + the word 查看 make it read as a jump, not as a
+              // status the user is supposed to interpret.
+              onClick: () => setTab('update'),
+            }, `可更新 ${updatePending} →`)
+          : null,
         h(Btn, { mini: true, variant: 'quiet', busy: status.loading, onClick: () => status.reload() }, '刷新'),
       ),
     ),
@@ -184,7 +210,7 @@ function HubPanel(props) {
         className: 'wbx-tab',
         'data-active': tab === item.id ? 'true' : 'false',
         'aria-selected': tab === item.id ? 'true' : 'false',
-        disabled: !ready && item.id !== 'settings' && item.id !== 'overview',
+        disabled: !ready && item.id !== 'settings' && item.id !== 'overview' && item.id !== 'update',
         onClick: () => setTab(item.id),
       }, item.label))),
     h('div', { className: 'wbx-body' }, body),

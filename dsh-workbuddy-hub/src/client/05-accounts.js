@@ -10,11 +10,14 @@
 // so a button never quietly means "this page" or "the entire pool".
 // ---------------------------------------------------------------------------
 
-// The table below switches between the two views the reference page groups;
-// 签到与活跃记录 is a stacked section rather than a tab, so it is not listed here.
+// The table below switches between the two views the reference page groups; 签到与活跃记录
+// is a stacked section rather than a tab, so it is not listed here. 模型倍率 is a view
+// over the two exits' catalogues, not a list of accounts, but it belongs beside the
+// account controls the user reads it with.
 const ACCOUNT_TABS = [
   { id: 'list', label: '账号列表' },
   { id: 'disabled', label: '当前禁用' },
+  { id: 'models', label: '模型倍率' },
 ]
 
 /** Shorten a uuid to the 8-character form the gateway's panel shows. */
@@ -23,10 +26,56 @@ function shortId(value) {
   return text ? text.slice(0, 8) : ''
 }
 
+/**
+ * Whether a realm runs the Buddy 加油站 sign-in program.
+ *
+ * This mirrors the gateway's own `has_checkin` realm constant (`wb_accounts`
+ * REALMS): 国内版 True, 国际版 False. 加油站 is a CN-only program — the intl exit
+ * has no such endpoint, so an intl account can never check in no matter what the
+ * panel shows. The gateway exposes no route carrying `has_checkin`, so the panel
+ * keeps its own copy; if a future build adds check-in to another exit, this moves
+ * with it.
+ */
+function realmHasCheckin(realm) {
+  return str(realm) === 'cn'
+}
+
+/**
+ * The timestamp proving this account's 成长计划 counted for the day, or ''.
+ *
+ * The two exits advance the same growth system through different mechanisms, and
+ * reading only one of them made half the table look like it had no record:
+ *
+ *   国内版  `lastActivityReport` — the daily 对话活跃上报 that lights up 连登
+ *   国际版  `lastDailyChat`      — the daily 活跃对话 on the web channel
+ *
+ * `lastDailyChat` is intl-only by construction (`can_daily_chat()` returns False
+ * for every other realm), so a CN account can never carry it — which is exactly
+ * why every CN row read 「无本地记录」 while the evidence sat in the other field.
+ */
+function growthEvidence(account) {
+  const a = obj(account)
+  return str(a.realm) === 'cn'
+    ? (str(a.lastActivityReport) || str(a.lastDailyChat))
+    : (str(a.lastDailyChat) || str(a.lastActivityReport))
+}
+
+/** 'MM-DD' from a gateway timestamp, or '' when it is not a readable date. */
+function shortDay(value) {
+  const text = str(value)
+  if (!text) return ''
+  const match = text.match(/^(\d{4})-(\d{2})-(\d{2})/)
+  return match ? `${match[2]}-${match[3]}` : ''
+}
+
 function accountRealmLabel(realm) {
   const value = str(realm)
   if (value === 'intl') return '国际版'
   if (value === 'cn') return '国内版'
+  // The gateway gained a third exit (CodeArts, in-process Huawei Cloud) in
+  // v2.3.0; an account from it reports realm 'codearts' and must not read as
+  // "未知" in a table that already shows the other two in Chinese.
+  if (value === 'codearts') return 'CodeArts'
   return value || '未知'
 }
 
@@ -68,22 +117,30 @@ function settleTargets(path, body, receipts) {
   return arr(b.uids).map(str).filter(Boolean)
 }
 
+/**
+ * The tail of a disabled reason, keyed by the shared state label.
+ *
+ * Derived from `accountState()` so this list can never contradict the badge in
+ * the table beside it.
+ */
+const DISABLED_REASONS = {
+  账号封禁: '需官方申诉',
+  已停用: '需手动启用',
+  '已停用 · 任务中': '不接流量但仍做任务',
+  凭证失效: '需重新登录',
+  不可续期: 'refresh token 已被吊销 · 需重新扫码登录',
+  保留积分: '保留额度未达门槛',
+  日限额: '次日 0 点恢复',
+  积分限额: '仅免费模型可用',
+}
+
 /** Why an account is currently not serving, for the 当前禁用 group. */
 function disabledReason(account) {
   const a = obj(account)
   const state = accountState(a)
-  // Derive from the shared state so this list can never call an account banned
-  // while the table next to it paints the same account green.
-  const tail = {
-    账号封禁: ' · 需官方申诉',
-    已停用: ' · 需手动启用',
-    '已停用 · 任务中': ' · 不接流量但仍做任务',
-    凭证失效: ' · 需重新登录',
-    保留积分: ' · 保留额度未达门槛',
-    日限额: ' · 次日 0 点恢复',
-    积分限额: ' · 仅免费模型可用',
-  }[state.label]
-  return `${state.label}${tail || (state.title ? ` · ${state.title}` : '')}`
+  const tail = DISABLED_REASONS[state.label]
+  if (tail) return `${state.label} · ${tail}`
+  return `${state.label}${state.title ? ` · ${state.title}` : ''}`
 }
 
 function AccountTableRow(props) {
@@ -92,9 +149,11 @@ function AccountTableRow(props) {
   const selected = p.selected === true
   const credits = obj(a.credits)
   const tier = obj(a.tier)
-  const expiring = obj(credits.earliest_expiring)
   const activity = accountActivityLabel(a)
-  const daysLeft = num(expiring.days_left)
+  // Exact remaining time when the gateway reports `expiringSeconds`; the rounded
+  // `days_left` is only the fallback for an older build.
+  const expiringLeft = expiringHours(a)
+  const expiringWin = expiringWindowDays(a)
   const [confirming, setConfirming] = React.useState('')
   const busyKey = p.busy || ''
 
@@ -170,12 +229,43 @@ function AccountTableRow(props) {
         activity.text)),
     h('td', { className: 'wbx-td-chips' },
       h('div', { className: 'wbx-act-chips' },
-        str(a.lastCheckin)
-          ? h('span', { className: 'wbx-mini-chip', 'data-tone': 'ok' }, `Buddy 加油站·已领`)
-          : h('span', { className: 'wbx-mini-chip' }, 'Buddy 加油站·未签'),
-        str(a.lastDailyChat)
-          ? h('span', { className: 'wbx-mini-chip' }, '成长计划·有记录')
-          : h('span', { className: 'wbx-mini-chip' }, '成长计划·无本地记录'))),
+        // 加油站 is a CN-only program. On the intl exit there is nothing to claim,
+        // so saying 「未签」 would be telling the user to do something impossible —
+        // state the absence instead.
+        realmHasCheckin(a.realm)
+          ? (str(a.lastCheckin)
+              ? h('span', {
+                  className: 'wbx-mini-chip',
+                  'data-tone': 'ok',
+                  title: `上次 Buddy 加油站签到：${str(a.lastCheckin)}`,
+                }, `Buddy 加油站·已领 ${shortDay(a.lastCheckin)}`.trim())
+              : h('span', {
+                  className: 'wbx-mini-chip',
+                  title: '该账号今天还没签到；点上方「Buddy 加油站签到」批量领取',
+                }, 'Buddy 加油站·未签'))
+          : h('span', {
+              className: 'wbx-mini-chip',
+              'data-tone': 'idle',
+              title: 'Buddy 加油站是国内版专属项目，国际版没有这个签到入口（网关 has_checkin=False）。'
+                + '国际版的每日活跃由「成长计划」承担。',
+            }, '加油站·国内版专属'),
+        (() => {
+          const evidence = growthEvidence(a)
+          // 成长计划 advances through a different field per exit; show which one and
+          // when, so 「有记录」 is checkable instead of a bare claim.
+          return evidence
+            ? h('span', {
+                className: 'wbx-mini-chip',
+                'data-tone': 'ok',
+                title: `${str(a.realm) === 'cn' ? '对话活跃上报' : '每日活跃对话'}：${evidence}`,
+              }, `成长计划·有记录 ${shortDay(evidence)}`.trim())
+            : h('span', {
+                className: 'wbx-mini-chip',
+                title: str(a.realm) === 'cn'
+                  ? '还没有对话活跃上报记录（lastActivityReport 为空）。跑一次「成长活跃上报」即可。'
+                  : '还没有每日活跃对话记录（lastDailyChat 为空）。跑一次「每日活跃」即可。',
+              }, '成长计划·无记录')
+        })())),
     h('td', { className: 'wbx-td-proxy' },
       h('select', {
         className: 'wbx-select wbx-select--mini',
@@ -207,8 +297,12 @@ function AccountTableRow(props) {
               h('span', { className: 'wbx-credit-size' }, ` / ${fmtCredits(size)}`))
           : h('span', { className: 'wbx-muted' }, '—'),
         h('div', { className: 'wbx-credit-sub' },
-          daysLeft > 0 && daysLeft <= 7
-            ? h('span', { className: 'wbx-mini-chip', 'data-tone': 'warn' }, `${Math.round(daysLeft)}天内到期`)
+          expiringLeft > 0 && expiringLeft <= expiringWin * 24
+            ? h('span', {
+                className: 'wbx-mini-chip',
+                'data-tone': 'warn',
+                title: `最早一笔积分包约 ${fmtDuration(expiringLeft * 3600)} 后到期；网关按临期优先派单`,
+              }, expiringLeft < 48 ? `${fmtDuration(expiringLeft * 3600)}内到期` : `${Math.round(expiringLeft / 24)}天内到期`)
             : null,
           h('button', {
             type: 'button',
@@ -251,6 +345,16 @@ function ActivityPanel(props) {
   const [uid, setUid] = React.useState('')
   /** The activity log opens at 10 rows; more are one click away. */
   const [limit, setLimit] = React.useState(10)
+  /**
+   * Which tasks this realm actually runs.
+   *
+   * The log is global, so an intl view legitimately contains no `checkin` rows —
+   * and without saying why, that reads as "my 加油站 rewards are missing". Naming
+   * the realm's own tasks turns an empty filter result into an answer.
+   */
+  const realmNote = str(p.realm) === 'cn'
+    ? '国内版任务：Buddy 加油站签到（每日积分）+ 成长活跃上报（点亮成长连登）。'
+    : '国际版任务：每日活跃对话（成长连登来源）。Buddy 加油站是国内版专属，国际版没有这个签到入口。'
 
   const history = useLoader(async () => {
     const query = { range, limit }
@@ -271,7 +375,7 @@ function ActivityPanel(props) {
 
   return h(Card, {
     title: '签到与活跃记录',
-    sub: `共 ${fmtInt(total)} 条`,
+    sub: `共 ${fmtInt(total)} 条 · ${realmNote}`,
     side: h('div', { className: 'wbx-row' },
       h('select', { className: 'wbx-select', value: range, onChange: event => setRange(event.target.value) },
         h('option', { value: '1d' }, '近 1 天'),
@@ -396,6 +500,9 @@ function AccountsModule(props) {
         if (statusFilter === 'banned' && a.accountBanned !== true) return false
         if (statusFilter === 'cooldown' && a.inCooldown !== true) return false
         if (statusFilter === 'expired' && a.tokenExpired !== true && a.needRelogin !== true) return false
+        // A revoked refresh token is its own state: the account still serves until
+        // the access token runs out, so it would never match `expired`.
+        if (statusFilter === 'nonrenewable' && a.nonRenewable !== true && a.refreshRevoked !== true) return false
       }
       if (needle) {
         const hay = [str(a.nickname), str(a.uid), str(a.note), str(a.group), str(a.lastError)].join(' ').toLowerCase()
@@ -609,6 +716,9 @@ function AccountsModule(props) {
     notice ? h(Notice, { tone: notice.tone, onClose: () => setNotice(null) }, notice.text) : null,
     accounts.error ? h(Notice, { tone: 'bad' }, accounts.error) : null,
 
+    // 模型倍率 is about the two exits, not one realm, so neither the realm switch nor
+    // the account filters above apply to it.
+    tab === 'models' ? h(ModelsModule, { pollSeconds: p.pollSeconds }) : h('div', { className: 'wbx-stack' },
     // realm switch
     h('div', { className: 'wbx-realm-switch' },
       ['intl', 'cn'].map(value => h('button', {
@@ -634,6 +744,7 @@ function AccountsModule(props) {
               h('option', { value: 'disabled' }, '已停用'),
               h('option', { value: 'cooldown' }, '冷却中'),
               h('option', { value: 'expired' }, '凭证过期'),
+              h('option', { value: 'nonrenewable' }, '不可续期'),
               h('option', { value: 'banned' }, '已封禁')),
             h('select', { className: 'wbx-select', value: groupFilter, onChange: event => setGroupFilter(event.target.value) },
               h('option', { value: '' }, '全部分组'),
@@ -653,7 +764,7 @@ function AccountsModule(props) {
           // row 1: create + acquire + refresh
           h('div', { className: 'wbx-action-rows' },
             h('div', { className: 'wbx-action-row' },
-              h(Btn, { mini: true, variant: 'primary', busy: busy === '添加', onClick: () => act('添加', '/accounts/login/start', {}) }, '添加'),
+              h(Btn, { mini: true, variant: 'primary', busy: busy === '添加', onClick: () => setEditing({ kind: 'add' }) }, '添加'),
               h(Btn, { mini: true, busy: busy === 'API Key', onClick: () => setEditing({ kind: 'apikey' }) }, '+ API Key'),
               h(Btn, { mini: true, busy: busy === 'bulk-checkin', onClick: () => bulk('checkin') }, 'Buddy 加油站签到'),
               h(Btn, { mini: true, busy: busy === 'bulk-daily-chat', onClick: () => bulk('daily-chat') }, '扫描桌面客户端'),
@@ -799,23 +910,37 @@ function AccountsModule(props) {
           ),
 
           // ---- 签到与活跃记录 ----
-          h('div', { id: 'wbx-activity-anchor' }, h(ActivityPanel, { accountOptions })),
-        ),
+          h('div', { id: 'wbx-activity-anchor' }, h(ActivityPanel, { accountOptions, realm })),
+        )),
 
     editing ? h('div', { className: 'wbx-modal-backdrop', onClick: () => setEditing(null) },
       h('div', { className: 'wbx-modal', onClick: event => event.stopPropagation() },
         h('h3', { className: 'wbx-modal-title' }, editingTitle(editing)),
-        h(EditForm, {
-          editing,
-          onClose: () => setEditing(null),
-          act,
-          busy,
-        }))) : null,
+        editing.kind === 'add'
+          // 添加账号 is a flow, not a form: start → user authorises in a browser →
+          // poll → the account lands in the pool. It needs its own component because
+          // it holds a poll timer, and a form that closed itself after "start" would
+          // leave the login half-finished with no way to see the result.
+          ? h(AddAccountDialog, {
+              realm,
+              proxySlots: slotRows,
+              onClose: () => setEditing(null),
+              onAdded: async () => {
+                await Promise.all([accounts.reload(), realmInfo.reload()])
+              },
+            })
+          : h(EditForm, {
+              editing,
+              onClose: () => setEditing(null),
+              act,
+              busy,
+            }))) : null,
   )
 }
 
 function editingTitle(editing) {
   const e = obj(editing)
+  if (e.kind === 'add') return '添加账号'
   if (e.kind === 'apikey') return '添加 API Key'
   if (e.kind === 'import') return '导入账号'
   if (e.kind === 'proxy') return '分配代理出口'
@@ -981,3 +1106,252 @@ function EditForm(props) {
 
 
 
+
+// ---------------------------------------------------------------------------
+// 添加账号 — the OAuth login flow
+//
+// The gateway exposes the login as three calls, and the panel must drive all three
+// or the account never arrives:
+//
+//   POST /accounts/login/start   → { state, authUrl } — a URL the user opens
+//   GET  /accounts/login/poll?state=…  → { status: pending|ok|error|expired, … }
+//   POST /accounts/login/cancel  → abandon a state
+//
+// Before this existed the 添加 button called only `start` and showed its JSON as a
+// notice, so clicking it did nothing a user could act on: no link to open, no
+// polling, no confirmation. This dialog is the missing second and third steps.
+//
+// It polls at 2s while open (the gateway's own poll is a cheap GET), gives up with
+// an explanation rather than spinning forever, and always offers the auth URL as a
+// real link in case the browser blocked the automatic open.
+// ---------------------------------------------------------------------------
+const ADD_ACCOUNT_POLL_MS = 2000
+/** The gateway expires a login state after this long; stop polling before that. */
+const ADD_ACCOUNT_TIMEOUT_MS = 5 * 60 * 1000
+
+function AddAccountDialog(props) {
+  const p = props || {}
+  /** '' | 'starting' | 'waiting' | 'done' | 'failed' */
+  const [phase, setPhase] = React.useState('')
+  const [error, setError] = React.useState('')
+  const [session, setSession] = React.useState(null)
+  const [status, setStatus] = React.useState('')
+  const [pollCount, setPollCount] = React.useState(0)
+  const [realmChoice, setRealmChoice] = React.useState(str(p.realm) === 'intl' ? 'intl' : 'cn')
+  const [platform, setPlatform] = React.useState('CLI')
+  const [slot, setSlot] = React.useState('')
+  const timerRef = React.useRef(null)
+  const startedAtRef = React.useRef(0)
+
+  const slots = arr(p.proxySlots)
+  const waiting = phase === 'waiting'
+
+  function stopPolling() {
+    if (timerRef.current) {
+      clearTimeout(timerRef.current)
+      timerRef.current = null
+    }
+  }
+
+  // Always stop the timer when the dialog goes away — a poll that outlives its
+  // dialog would keep hitting the gateway from a component nobody can see.
+  React.useEffect(() => () => stopPolling(), [])
+
+  async function poll(state) {
+    try {
+      const result = await gwData('/accounts/login/poll', { query: { state } })
+      const payload = obj(result.payload)
+      const next = str(payload.status)
+      setStatus(str(payload.message) || next)
+      if (next === 'ok' || payload.ok === true) {
+        stopPolling()
+        setPhase('done')
+        if (typeof p.onAdded === 'function') await p.onAdded()
+        return
+      }
+      if (next === 'error' || next === 'expired' || next === 'unknown') {
+        stopPolling()
+        setPhase('failed')
+        setError(str(payload.message) || '登录未完成，请重新开始')
+        return
+      }
+      if (Date.now() - startedAtRef.current > ADD_ACCOUNT_TIMEOUT_MS) {
+        stopPolling()
+        setPhase('failed')
+        setError('等待超时（5 分钟）——请关闭后重新点「添加」，用新的链接再试。')
+        return
+      }
+      setPollCount(count => count + 1)
+      timerRef.current = setTimeout(() => { void poll(state) }, ADD_ACCOUNT_POLL_MS)
+    } catch (caught) {
+      // A transient poll failure must not kill the flow: the user may still be in
+      // the browser. Keep waiting and show the reason.
+      setStatus(`轮询出错，继续等待：${errText(caught)}`)
+      if (Date.now() - startedAtRef.current > ADD_ACCOUNT_TIMEOUT_MS) {
+        stopPolling()
+        setPhase('failed')
+        setError('等待超时（5 分钟）。')
+        return
+      }
+      timerRef.current = setTimeout(() => { void poll(state) }, ADD_ACCOUNT_POLL_MS * 2)
+    }
+  }
+
+  async function begin() {
+    stopPolling()
+    setPhase('starting')
+    setError('')
+    setStatus('')
+    setSession(null)
+    setPollCount(0)
+    try {
+      const body = { realm: realmChoice, platform }
+      if (slot) body.proxySlot = slot
+      const result = await gwAction('/accounts/login/start', body)
+      if (!result.ok) throw new Error(result.message)
+      const started = obj(result.payload)
+      if (!str(started.authUrl) || !str(started.state)) {
+        throw new Error('网关没有返回授权链接（authUrl/state）')
+      }
+      setSession(started)
+      setPhase('waiting')
+      startedAtRef.current = Date.now()
+      // Opening a tab is a convenience, not the mechanism: `window.open` is blocked
+      // in plenty of contexts, so the URL stays on screen as a link either way.
+      try { window.open(str(started.authUrl), '_blank', 'noopener') } catch { /* link remains */ }
+      timerRef.current = setTimeout(() => { void poll(str(started.state)) }, ADD_ACCOUNT_POLL_MS)
+    } catch (caught) {
+      setPhase('failed')
+      setError(errText(caught))
+    }
+  }
+
+  async function cancel() {
+    stopPolling()
+    const state = session && str(session.state)
+    if (state) {
+      // Best effort: a failed cancel is not worth blocking the dialog close on.
+      try { await gwAction('/accounts/login/cancel', { state }) } catch { /* ignore */ }
+    }
+    setPhase('')
+    setSession(null)
+    setStatus('')
+  }
+
+  const authUrl = session ? str(session.authUrl) : ''
+
+  return h('div', { className: 'wbx-stack' },
+    // ---- explanation ----
+    h('p', { className: 'wbx-muted' },
+      '用浏览器完成一次 WorkBuddy 登录，登录成功后账号会自动加入号池。整个过程不需要手动复制 token。'),
+
+    phase === 'done'
+      ? h(Notice, { tone: 'ok' }, '账号已添加，列表马上刷新。')
+      : null,
+    error ? h(Notice, { tone: 'bad' }, error) : null,
+
+    // ---- choices (only before starting) ----
+    !phase || phase === 'failed'
+      ? h('div', { className: 'wbx-update-grid' },
+          h(SelectField, {
+            label: '版本',
+            value: realmChoice,
+            options: [
+              { value: 'cn', label: '国内版' },
+              { value: 'intl', label: '国际版' },
+            ],
+            onChange: setRealmChoice,
+          }),
+          h(SelectField, {
+            label: '客户端标识',
+            value: platform,
+            options: [
+              { value: 'CLI', label: 'CLI（默认）' },
+              { value: 'workbuddy', label: 'WorkBuddy 桌面版' },
+              { value: 'vscode', label: 'VS Code 插件' },
+            ],
+            onChange: setPlatform,
+          }),
+          slots.length > 0
+            ? h(SelectField, {
+                label: '代理出口（可选）',
+                value: slot,
+                options: [{ value: '', label: '直连（不绑定）' }].concat(
+                  slots.map(row => {
+                    const item = obj(row)
+                    return { value: str(item.id), label: str(item.label) || str(item.id) }
+                  }),
+                ),
+                onChange: setSlot,
+              })
+            : null)
+      : null,
+
+    // ---- the link to open ----
+    authUrl
+      ? h('div', { className: 'wbx-stack' },
+          h('p', { className: 'wbx-field-label' }, '在浏览器打开这个地址并完成登录：'),
+          h('div', { className: 'wbx-row' },
+            h('a', {
+              className: 'wbx-update-link',
+              href: authUrl,
+              target: '_blank',
+              rel: 'noreferrer',
+            }, '打开授权页面 ↗'),
+            h(Btn, { mini: true, variant: 'quiet', onClick: () => { void copyText(authUrl) } }, '复制链接')),
+          h('p', { className: 'wbx-muted wbx-mono', style: { wordBreak: 'break-all' } }, authUrl))
+      : null,
+
+    // ---- live status ----
+    waiting
+      ? h('div', { className: 'wbx-row' },
+          h(Pill, { tone: 'warn' }, '等待授权'),
+          h('span', { className: 'wbx-muted' }, status || '已发起登录，等待浏览器完成…'),
+          pollCount > 0 ? h('span', { className: 'wbx-muted' }, `· 已检查 ${fmtInt(pollCount)} 次`) : null)
+      : null,
+
+    phase === 'done'
+      ? h('div', { className: 'wbx-row' },
+          h(Pill, { tone: 'ok' }, '已添加'),
+          h(Btn, { mini: true, variant: 'primary', onClick: p.onClose }, '完成'))
+      : h('div', { className: 'wbx-row' },
+          !waiting
+            ? h(Btn, {
+                mini: true,
+                variant: 'primary',
+                busy: phase === 'starting',
+                onClick: begin,
+              }, phase === 'failed' ? '重新开始' : '开始登录')
+            : null,
+          waiting ? h(Btn, { mini: true, variant: 'quiet', onClick: cancel }, '取消登录') : null,
+          waiting ? null : h(Btn, { mini: true, variant: 'quiet', onClick: p.onClose }, '关闭')),
+  )
+}
+
+/**
+ * Copy text to the clipboard.
+ *
+ * `navigator.clipboard` needs a secure context and permission, so the fallback is
+ * the old selection trick — the auth URL is long and hand-copying it is the one
+ * thing that would make this flow painful.
+ */
+async function copyText(text) {
+  const value = str(text)
+  if (!value) return
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(value)
+      return
+    }
+  } catch { /* fall through */ }
+  try {
+    const area = document.createElement('textarea')
+    area.value = value
+    area.style.position = 'fixed'
+    area.style.opacity = '0'
+    document.body.appendChild(area)
+    area.select()
+    document.execCommand('copy')
+    area.remove()
+  } catch { /* nothing else to try */ }
+}

@@ -63,7 +63,10 @@ function Btn(props) {
     'data-selected': p.selected === true ? 'true' : undefined,
     'aria-pressed': p.selected === undefined ? undefined : (p.selected ? 'true' : 'false'),
     onClick: p.onClick,
-  }, p.busy ? '…' : p.children)
+    // A busy button says '…' by default. Where the work takes tens of seconds and has
+    // named stages (installing a release), the caller passes `busyLabel` instead so
+    // the button keeps telling the user what is happening rather than going blank.
+  }, p.busy ? (p.busyLabel || '…') : p.children)
 }
 
 function Switch(props) {

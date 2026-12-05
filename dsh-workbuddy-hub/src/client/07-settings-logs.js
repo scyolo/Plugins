@@ -29,6 +29,9 @@ function SettingsModule(props) {
       launcher: str(config.launcher),
       pollSeconds: num(config.pollSeconds) || 15,
       autoLogin: config.autoLogin !== false,
+      updateRepo: str(config.updateRepo),
+      modelWatchMinutes: num(config.modelWatchMinutes) === 0 ? 0 : (num(config.modelWatchMinutes) || 15),
+      intlModelAlias: config.intlModelAlias !== false,
     })
   }, [status.data, draft])
 
@@ -195,6 +198,24 @@ function SettingsModule(props) {
               placeholder: '留空即可；如 start-wb-proxy.bat',
               onChange: value => setDraft({ ...draft, launcher: value }),
             }),
+            h(Field, {
+              className: 'wbx-form-wide',
+              label: '更新仓库（owner/repo，网关自身的更新链使用）',
+              value: draft.updateRepo,
+              placeholder: str(config.updateRepoDefault) || 'niyouqianma/workbuddy2api-hub',
+              onChange: value => setDraft({ ...draft, updateRepo: value }),
+            }),
+            h(Field, {
+              className: 'wbx-form-wide',
+              label: '模型倍率巡检间隔（分钟，0 = 关闭）',
+              value: draft.modelWatchMinutes,
+              placeholder: '15',
+              onChange: value => setDraft({ ...draft, modelWatchMinutes: value }),
+            }),
+            h(SwitchLine, {
+              checked: draft.intlModelAlias !== false,
+              onChange: value => setDraft({ ...draft, intlModelAlias: value }),
+            }, '国际版 DeepSeek Flash 出站改名到付费 -sg（关闭后请求直达免费的 deepseek-v4.1-flash，需重启网关生效）'),
           )
         : h(Skeleton, { rows: 2 }),
       h('div', { className: 'wbx-row' },
@@ -206,6 +227,16 @@ function SettingsModule(props) {
       ),
       h('p', { className: 'wbx-muted' },
         '面板密码只送到本机 Host（DSH 进程）用于换取网关会话令牌，浏览器脚本拿不到它；令牌保存在内存，网关重启后本插件会自动重新登录一次。'),
+      // The repository only reaches the gateway as a start-time environment
+      // variable, so a running process keeps the previous value. Saying so here is
+      // what stops "I changed it and nothing happened".
+      str(config.updateRepo) && str(config.updateRepoApplied) && str(config.updateRepo) !== str(config.updateRepoApplied)
+        ? h(Notice, { tone: 'warn' },
+            `更新仓库已改为 ${str(config.updateRepo)}，但当前运行的网关仍以 ${str(config.updateRepoApplied)} 启动；在「网关进程」里重启一次后生效。`)
+        : (str(config.updateRepo) && !str(config.updateRepoApplied)
+            ? h('p', { className: 'wbx-muted' },
+                '当前网关不是由本插件启动的，无法确认它使用哪个仓库检查更新；用「网关进程 → 启动网关」接管后即可确认。')
+            : null),
     ),
 
     h(Card, { title: '网关进程', sub: '可直接从这里启动/停止网关，不需要另外运行启动脚本' },
@@ -351,6 +382,29 @@ function LogsModule(props) {
     }
   }
 
+  /**
+   * Download the gateway's own log file.
+   *
+   * `/logs/export` answers with `text/plain` + an attachment filename, not JSON,
+   * so it goes through the Host's `/download` route rather than the JSON
+   * passthrough. The gateway applies its own masking to those lines.
+   */
+  async function exportLogs() {
+    setBusy('export')
+    setNotice(null)
+    try {
+      const saved = await downloadFromGateway('/logs/export')
+      setNotice({
+        tone: 'ok',
+        text: `已导出 ${str(saved.name)}（${fmtCompact(saved.bytes)} 字节）`,
+      })
+    } catch (error) {
+      setNotice({ tone: 'bad', text: `导出失败：${errText(error)}` })
+    } finally {
+      setBusy('')
+    }
+  }
+
   const mode = str(logs.data && logs.data.mode) || 'memory'
   const total = num(logs.data && logs.data.total)
 
@@ -405,6 +459,7 @@ function LogsModule(props) {
 
       h('div', { className: 'wbx-row' },
         h(Btn, { mini: true, busy: busy === 'clear', variant: 'danger', onClick: clearLogs }, '清空日志'),
+        h(Btn, { mini: true, busy: busy === 'export', onClick: exportLogs, title: '把网关日志下载为文本文件' }, '导出日志'),
         h('span', { className: 'wbx-row-end' }),
         str(logs.data && logs.data.stored) && mode === 'db'
           ? h('span', { className: 'wbx-muted' }, `库内 ${fmtInt(logs.data.stored)} 条 · ${fmtCompact(logs.data.db_bytes)} B`)

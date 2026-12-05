@@ -29,23 +29,43 @@ function fmtWindow(value) {
 }
 
 /**
+ * Parse a catalogue `credits` string into a number, or null.
+ *
+ * The upstream writes this field loosely. Alongside the expected `x0.11` it also
+ * ships `x0.34 credits` and `x1.33 credits` — the trailing word is part of the
+ * value, not decoration. Treating the whole string as a number made
+ * `Number('1.33 credits')` NaN, and the old badge then printed that raw string:
+ * the multiplier silently disappeared for exactly the models whose entry was
+ * wordier, which is the one thing this column exists to show.
+ *
+ * Returns null when there is no usable number, so the caller shows '—' instead of
+ * inventing a price.
+ */
+function parseCredits(value) {
+  const raw = str(value).trim()
+  if (!raw) return null
+  // First number in the string: covers `x0.11`, `x0.34 credits`, `0.11`, `×1.33`.
+  const match = raw.match(/-?\d+(?:\.\d+)?/)
+  if (!match) return null
+  const parsed = Number(match[0])
+  return Number.isFinite(parsed) ? parsed : null
+}
+
+/**
  * Turn the catalog's `credits` field into a badge.
  *
- * The gateway emits `x0.00` for a free model, `x0.11` for a multiplier, and on
- * some upstream entries the literal string `credits` (no number at all). Only a
- * parsed number earns a ratio badge; anything else is shown as-is so the panel
- * never invents a price.
+ * `value` is carried alongside the text so callers can compare multipliers across
+ * realms and across refreshes without re-parsing the display string.
  */
 function creditsBadge(credits) {
   const raw = str(credits).trim()
-  if (!raw) return { kind: 'none', text: '—' }
-  const numeric = raw.replace(/^x/i, '').trim()
-  const value = Number(numeric)
-  if (!Number.isFinite(value)) {
-    return { kind: 'unknown', text: raw }
+  if (!raw) return { kind: 'none', text: '—', value: null }
+  const value = parseCredits(raw)
+  if (value === null) {
+    return { kind: 'unknown', text: raw, value: null, title: `上游返回的倍率不是数字：${raw}` }
   }
-  if (value === 0) return { kind: 'free', text: '限时免费 0.00x' }
-  return { kind: 'ratio', text: `${value}x` }
+  if (value === 0) return { kind: 'free', text: '限时免费 0.00x', value: 0 }
+  return { kind: 'ratio', text: `${value.toFixed(2)}x`, value }
 }
 
 /** Capability badges derived from the several spellings the catalog uses. */

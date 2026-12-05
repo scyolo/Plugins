@@ -1,7 +1,7 @@
 // dsh-workbuddy-hub — Host half.
 //
 // One job: be a trustworthy bridge between the DSH Web GUI and a local
-// workbuddy2api-hub gateway (a separate Python project on the same machine).
+// workbuddy2api-hub gateway (a separate Python project checkout).
 //
 // The gateway is a separate process on its own port (default 8788). Its panel API is guarded by
 // a session token the browser never sees here: the panel password lives in this plugin's own
@@ -15,6 +15,27 @@ import fs from 'node:fs'
 import http from 'node:http'
 import https from 'node:https'
 import path from 'node:path'
+import {
+  GATEWAY_REPO_DEFAULT,
+  UpdateChecker,
+  normalizeSource,
+  sourceRepository,
+} from './lib/updates.js'
+import {
+  DEFAULT_WATCH_MS,
+  ModelWatcher,
+  compareRealms,
+  loadModelState,
+  modelsFromPayload,
+  modelStatePath,
+  realmSnapshot,
+  recordReading,
+  saveModelState,
+} from './lib/models.js'
+import {
+  freeFirstOrder,
+  readUpstreamTruth,
+} from './lib/upstream-pricing.js'
 
 export const name = 'dsh-workbuddy-hub'
 
@@ -38,7 +59,13 @@ const ROUTES = {
   login: `${API_PREFIX}/login`,
   logout: `${API_PREFIX}/logout`,
   call: `${API_PREFIX}/call`,
+  download: `${API_PREFIX}/download`,
   process: `${API_PREFIX}/process`,
+  update: `${API_PREFIX}/update`,
+  updateCheck: `${API_PREFIX}/update/check`,
+  updatePreferences: `${API_PREFIX}/update/preferences`,
+  models: `${API_PREFIX}/models`,
+  modelRouting: `${API_PREFIX}/model-routing`,
 }
 
 // ---------------------------------------------------------------------------
@@ -70,6 +97,11 @@ function configPath() {
  */
 function tokenPath() {
   return path.join(stateDir(), 'panel-token.json')
+}
+
+/** Where release discovery keeps its bookkeeping. Never holds a response body. */
+function updateStatePath() {
+  return path.join(stateDir(), 'update-state.json')
 }
 
 function readJson(file, fallback) {
@@ -239,7 +271,11 @@ class GatewayClient {
             } catch {
               data = null
             }
-            resolve({ status: res.statusCode ?? 0, data, text })
+            // The `Server` header is the only place the gateway states its build
+            // (`wb-proxy/2.3.5`) on a route that needs no panel session, so it is
+            // kept: `/health` is what the panel polls, and a version read from
+            // there survives a gateway restart into a different build.
+            resolve({ status: res.statusCode ?? 0, data, text, headers: res.headers })
           })
         },
       )
@@ -250,9 +286,37 @@ class GatewayClient {
     })
   }
 
+  /**
+   * Fetch one gateway file (a ZIP backup, a log export) as a raw byte stream.
+   *
+   * Separate from `request()` on purpose: that one parses JSON and would turn a
+   * 20 MB archive into a string. This one streams the response as-is and hands the
+   * headers back, so the Host can pass Content-Type / Content-Disposition through
+   * to the browser instead of inventing a filename.
+   */
+  openFile(pathname, { timeout = 120_000 } = {}) {
+    const url = new URL(pathname, this.baseUrl)
+    const transport = url.protocol === 'https:' ? https : http
+    const headers = { Accept: '*/*' }
+    if (this.token) headers['X-Panel-Token'] = this.token
+    return new Promise((resolve, reject) => {
+      const req = transport.request({
+        protocol: url.protocol,
+        hostname: url.hostname,
+        port: url.port,
+        path: `${url.pathname}${url.search}`,
+        method: 'GET',
+        headers,
+        timeout,
+      }, res => resolve({ status: res.statusCode ?? 0, headers: res.headers, stream: res }))
+      req.on('timeout', () => req.destroy(new Error(`网关 ${timeout} ms 未响应`)))
+      req.on('error', reject)
+      req.end()
+    })
+  }
+
   /** Log in and keep the session token. Returns { ok, error? }. */
   async login(password = this.password) {
-    if (!password) return { ok: false, error: '未配置面板密码' }
     let result
     try {
       result = await this.request('POST', '/panel/login', { body: { password } })
@@ -319,9 +383,20 @@ class GatewayClient {
   async health() {
     try {
       const result = await this.request('GET', '/health', { timeout: 5000 })
-      return { reachable: result.status >= 200 && result.status < 300, status: result.status, data: result.data }
+      // The gateway names its build in the `Server` header and nowhere else on an
+      // unauthenticated route. Reading it here means the 版本 card has a real
+      // version even before anyone logs in — and keeps reading it after the
+      // gateway is upgraded underneath the panel.
+      const server = String(result.headers?.server ?? '')
+      const match = /wb-proxy\/(\d+\.\d+\.\d+)/i.exec(server)
+      return {
+        reachable: result.status >= 200 && result.status < 300,
+        status: result.status,
+        data: result.data,
+        version: match ? match[1] : '',
+      }
     } catch (error) {
-      return { reachable: false, status: 0, error: safeMessage(error) }
+      return { reachable: false, status: 0, error: safeMessage(error), version: '' }
     }
   }
 }
@@ -413,7 +488,7 @@ class ProcessHost {
     }
   }
 
-  start(config, { port }) {
+  start(config, { port, extraEnv }) {
     if (this.running) return { ok: false, error: '已经由本插件启动了一个网关进程' }
     const directory = String(config.gatewayDir ?? '').trim()
     if (!directory) return { ok: false, error: '尚未配置网关目录（设置 → 连接）' }
@@ -444,6 +519,9 @@ class ProcessHost {
 
     const { spawn: spawnChild } = this.constructor.runtime
     this.logTail = []
+    // `extraEnv` only ever carries values this plugin owns (currently the update
+    // repository the gateway should check). Nothing from the browser reaches it.
+    const env = { ...process.env, ...(extraEnv && typeof extraEnv === 'object' ? extraEnv : {}) }
     try {
       this.child = spawnChild(command, args, {
         cwd: directory,
@@ -453,6 +531,7 @@ class ProcessHost {
         // life is tied to this process. `unref` then lets Node exit without it.
         detached: true,
         stdio: ['ignore', 'pipe', 'pipe'],
+        env,
       })
       this.child.unref?.()
     } catch (error) {
@@ -669,6 +748,52 @@ const DEFAULT_CONFIG = {
   autoLogin: true,
   /** Panels that poll on a timer and how often (seconds); surfaced in 设置 → 刷新. */
   pollSeconds: 15,
+  /**
+   * The repository the gateway's *own* update chain should use.
+   *
+   * An installation made from the v2.0.1/v2.1.x portable package still ships
+   * `wb_updates.DEFAULT_REPOSITORY = ardeyouxipianyi/workbuddy2api-hub`, which no
+   * longer exists: its check answers `HTTP 404`, and its install helper would
+   * download the portable zip from the same dead repository. Starting the gateway
+   * with `WB_UPDATE_REPO` pointed at the maintained repository is what makes the
+   * gateway's own 检查更新 / 安装 buttons work, without editing files inside the
+   * gateway checkout. Empty = leave the gateway's built-in default alone.
+   */
+  updateRepo: GATEWAY_REPO_DEFAULT,
+  /**
+   * Versions of the update-chain repository the gateway was started with, per
+   * gateway directory. Only used to notice that a running gateway predates the
+   * current setting, so the panel can say "restart to apply" instead of silently
+   * pretending the setting took effect.
+   */
+  updateRepoApplied: '',
+  /**
+   * Release-discovery preferences (§ "Background checks are opt-in"): `background`
+   * defaults to false, and `updateSource` defaults to the repository above.
+   */
+  updateBackground: false,
+  /** Absent (not `none`) until the user picks: absent means the default repository. */
+  updateSource: undefined,
+  /**
+   * How often the Host re-reads the two model catalogues on its own, in minutes.
+   *
+   * `0` disables it. The default (15) is a compromise between noticing a price
+   * change during a working session and not polling the gateway's own 300s cache
+   * for nothing. It never calls the gateway's upstream refresh — that stays a
+   * deliberate button — it only re-reads `/v1/models`.
+   */
+  modelWatchMinutes: 15,
+  /**
+   * Whether the intl exit may rewrite `deepseek-v4.1-flash` to the paid
+   * `deepseek-v4.1-flash-sg` build.
+   *
+   * `true` (the gateway's own default) keeps the remap: Flash requests cost
+   * credits. `false` starts the gateway with `WB_INTL_MODEL_ALIAS=0`, so the
+   * request reaches the free build — the upstream currently runs a 「Free now」
+   * promotion on it. This only changes the *meaning* of a Flash request; it does
+   * not touch any other model.
+   */
+  intlModelAlias: true,
 }
 
 /**
@@ -684,10 +809,15 @@ function detectGatewayDir() {
   if (process.env.WB_GATEWAY_DIR) candidates.push(process.env.WB_GATEWAY_DIR)
   candidates.push(path.join(dshHome(), 'workbuddy-gateway'))
 
-  const parents = [
+  // Extra search roots. `WB_GATEWAY_PARENT` lets a user keep the gateway on another
+  // drive without teaching the plugin their layout; the rest are the conventional
+  // install locations under the user profile.
+  const parents = []
+  if (process.env.WB_GATEWAY_PARENT) parents.push(process.env.WB_GATEWAY_PARENT)
+  parents.push(
     path.join(process.env.USERPROFILE || process.env.HOME || '', 'WorkBuddy'),
     path.join(process.env.USERPROFILE || process.env.HOME || '', 'Downloads'),
-  ]
+  )
   for (const parent of parents) {
     try {
       if (!parent || !fs.existsSync(parent)) continue
@@ -748,6 +878,11 @@ function loadConfig() {
   // window. Treat that stored value as "unset" so upgrades stop popping windows
   // instead of keeping the old behaviour forever.
   if (String(merged.launcher ?? '').trim() === LEGACY_VISIBLE_LAUNCHER) merged.launcher = ''
+  // A stored repository that no longer shape-checks falls back to the maintained
+  // one rather than being persisted forever as an unusable string.
+  const repo = normalizeSource({ type: 'github', value: String(merged.updateRepo ?? '').trim() || GATEWAY_REPO_DEFAULT })
+  merged.updateRepo = repo.value || GATEWAY_REPO_DEFAULT
+  merged.updateRepoApplied = String(merged.updateRepoApplied ?? '').trim()
   return merged
 }
 
@@ -773,6 +908,15 @@ function publicConfig(config) {
     configPath: configPath(),
     /** True when gatewayDir came from discovery rather than the user. */
     gatewayDirDetected: config.gatewayDirDetected === true,
+    /** Repository the gateway is asked to use for its own update chain. */
+    updateRepo: config.updateRepo,
+    updateRepoDefault: GATEWAY_REPO_DEFAULT,
+    /** The repo this running gateway was started with, '' when unknown/not ours. */
+    updateRepoApplied: config.updateRepoApplied,
+    /** Minutes between background model-multiplier re-reads; 0 = off. */
+    modelWatchMinutes: config.modelWatchMinutes,
+    /** False when the gateway was started with the intl free-model remap off. */
+    intlModelAlias: config.intlModelAlias !== false,
   }
 }
 
@@ -791,12 +935,57 @@ export function apply(ctx, config = {}) {
   client.configure({ baseUrl: current.baseUrl, password: current.panelPassword, tokenFile: tokenPath() })
   const processes = new ProcessHost()
 
-  // Log in once at activation so the panel does not open showing "未登录" while a
-  // working password sits right there in the config. Failure is not fatal: every
-  // call retries its own login, and the panel reports the reason.
+  // The version being compared against belongs to the *gateway*, not to this
+  // plugin: it is read from the same `/health` probe the header uses, so a
+  // gateway upgraded underneath the panel is noticed on the next poll.
+  let gatewayVersion = ''
+  const updates = new UpdateChecker({
+    getCurrentVersion: () => gatewayVersion,
+    statePath: updateStatePath(),
+    getPreferences: () => {
+      // Until the user touches the update source, the answer comes from the
+      // maintained repository — the one this panel was built for. `updateSource`
+      // is absent on a fresh install and an explicit `{ type: 'none' }` after the
+      // user turns checking off, and those two must not be conflated.
+      const saved = current.updateSource
+      return {
+        background: current.updateBackground === true,
+        source: saved === undefined || saved === null
+          ? { type: 'github', value: current.updateRepo || GATEWAY_REPO_DEFAULT }
+          : saved,
+      }
+    },
+    savePreferences: preferences => {
+      current = {
+        ...current,
+        updateBackground: preferences.background === true,
+        updateSource: preferences.source,
+      }
+      saveConfig(current)
+      // The gateway should check the same repository this panel checks, and
+      // starting it with `WB_UPDATE_REPO` is what makes that true for its own
+      // install chain. Recorded separately so a running gateway that predates the
+      // change is reported as "restart to apply" instead of silently ignored.
+      const repo = sourceRepository(preferences.source)
+      if (repo && repo !== current.updateRepo) {
+        current = { ...current, updateRepo: repo }
+        saveConfig(current)
+      }
+    },
+    log: message => ctx.logger?.info?.(`workbuddy-hub update: ${shorten(message, 200)}`),
+  })
+
+  /** Probe the gateway and remember the build it reports. */
+  async function probeHealth() {
+    const health = await client.health()
+    if (health.version) gatewayVersion = health.version
+    return health
+  }
+
   if (current.autoLogin && current.panelPassword) {
     void client.login().catch(() => {})
   }
+  void probeHealth().catch(() => {})
 
   ctx.inject(['webServer'], webCtx => {
     const disposers = []
@@ -820,7 +1009,7 @@ export function apply(ctx, config = {}) {
     // --- status: what the panel header needs, in one round trip -------------
     route(ROUTES.status, guard(async (req, res) => {
       if (req.method !== 'GET') return sendJson(res, 405, { ok: false, error: 'method not allowed' })
-      const health = await client.health()
+      const health = await probeHealth()
       const process = processes.view()
       sendJson(res, 200, {
         ok: true,
@@ -831,10 +1020,12 @@ export function apply(ctx, config = {}) {
           status: health.status,
           error: health.error,
           health: health.data,
+          version: gatewayVersion || undefined,
           authenticated: Boolean(client.token),
           lastError: client.lastError || undefined,
         },
         process,
+        update: updates.status(),
       })
     }))
 
@@ -855,8 +1046,21 @@ export function apply(ctx, config = {}) {
         next.gatewayDir = typed || detectGatewayDir()
       }
       if (body.launcher !== undefined) next.launcher = String(body.launcher ?? '').trim()
+      if (body.updateRepo !== undefined) {
+        // Only an `owner/repo` shape is accepted; anything else silently keeps the
+        // previous value rather than being handed to a child process as a target.
+        const typed = String(body.updateRepo ?? '').trim()
+        const normalized = normalizeSource({ type: 'github', value: typed || GATEWAY_REPO_DEFAULT })
+        next.updateRepo = normalized.value || GATEWAY_REPO_DEFAULT
+      }
       if (body.autoLogin !== undefined) next.autoLogin = body.autoLogin === true
       if (body.pollSeconds !== undefined) next.pollSeconds = clampNumber(body.pollSeconds, 5, 300, current.pollSeconds)
+      if (body.modelWatchMinutes !== undefined) {
+        // 0 disables the watcher; anything else is bounded so a typo cannot turn the
+        // panel into a one-second poll of the gateway's own cache.
+        next.modelWatchMinutes = clampNumber(body.modelWatchMinutes, 0, 1440, current.modelWatchMinutes)
+      }
+      if (body.intlModelAlias !== undefined) next.intlModelAlias = body.intlModelAlias !== false
       // An empty password field means "keep the stored one"; null clears it.
       if (body.panelPassword === null) next.panelPassword = ''
       else if (typeof body.panelPassword === 'string' && body.panelPassword !== '') next.panelPassword = body.panelPassword
@@ -933,6 +1137,61 @@ export function apply(ctx, config = {}) {
       })
     }))
 
+    // --- file passthrough: only the gateway's own export routes -------------
+    // A couple of panel routes answer with a file rather than JSON: the data
+    // backup (`/settings/data-backup/export`) and the log export (`/logs/export`).
+    // The ZIP is the one that matters — without this the panel could offer the
+    // backup button but never actually hand the archive to the browser.
+    route(ROUTES.download, guard(async (req, res) => {
+      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'method not allowed' })
+      const body = await readBody(req)
+      const rawPath = String(body.path ?? '')
+      const pathname = normalizePanelPath(rawPath)
+      if (!pathname) return sendJson(res, 400, { ok: false, error: `path 非法：${rawPath}` })
+      if (!DOWNLOADABLE_PANEL_PATHS.has(pathname)) {
+        return sendJson(res, 403, { ok: false, error: `该路径不提供下载：${pathname}` })
+      }
+      const query = body.query && typeof body.query === 'object' ? body.query : null
+      const target = query ? `${pathname}${toQueryString(query)}` : pathname
+      let file
+      try {
+        file = await client.openFile(target)
+      } catch (error) {
+        const message = safeMessage(error)
+        return sendJson(res, 502, { ok: false, error: message, unreachable: true })
+      }
+      if (file.status === 401) {
+        const relogin = await client.login()
+        if (relogin.ok) {
+          try {
+            file = await client.openFile(target)
+          } catch (error) {
+            return sendJson(res, 502, { ok: false, error: safeMessage(error), unreachable: true })
+          }
+        }
+      }
+      if (file.status < 200 || file.status >= 300) {
+        // Drain so the socket is released before answering with JSON.
+        file.stream.resume()
+        return sendJson(res, file.status || 502, {
+          ok: false,
+          error: file.status === 401 ? '面板会话已失效，请重新登录网关' : `网关返回 HTTP ${file.status}`,
+        })
+      }
+      // Pass the gateway's own type/disposition through: the filename and the
+      // `attachment` semantic come from the process that produced the archive.
+      const headers = {
+        'Content-Type': String(file.headers['content-type'] ?? 'application/octet-stream'),
+        'Cache-Control': 'no-store',
+      }
+      for (const key of ['content-disposition', 'content-length', 'last-modified']) {
+        if (file.headers[key]) headers[key.replace(/(^|-)(\w)/g, (_, dash, ch) => dash + ch.toUpperCase())] = String(file.headers[key])
+      }
+      res.writeHead(200, headers)
+      file.stream.pipe(res)
+      file.stream.on('error', () => { try { res.destroy() } catch { /* already gone */ } })
+    }))
+
     // --- gateway process control -------------------------------------------
     route(ROUTES.process, guard(async (req, res) => {
       if (req.method === 'GET') {
@@ -960,7 +1219,7 @@ export function apply(ctx, config = {}) {
             ready: true,
             alreadyRunning: true,
             process: processes.view(),
-            gateway: { reachable: true, health: pre.data, error: undefined },
+            gateway: { reachable: true, health: pre.data, error: undefined, version: pre.version || gatewayVersion },
           })
         }
         // Re-detect when the stored directory has gone missing, so a moved
@@ -969,16 +1228,33 @@ export function apply(ctx, config = {}) {
           const found = detectGatewayDir()
           if (found) current = { ...current, gatewayDir: found }
         }
-        const started = processes.start(current, { port: portOf(current.baseUrl) })
+        // The gateway's bundled updater has its own repository default, and older
+        // portable builds point it at a repository that no longer exists. Starting
+        // it with `WB_UPDATE_REPO` is the only way to fix that without editing
+        // files inside the gateway checkout, so the configured value is passed on
+        // every start and recorded on the config as "applied".
+        const launched = {}
+        if (current.updateRepo) launched.WB_UPDATE_REPO = current.updateRepo
+        // `intlModelAlias: false` starts the gateway with the outbound remap off, so
+        // a request for `deepseek-v4.1-flash` really reaches the free build instead
+        // of being rewritten to the paid `-sg` one. Only sent when explicitly off:
+        // the gateway's default is on, and passing "1" would freeze that default.
+        if (current.intlModelAlias === false) launched.WB_INTL_MODEL_ALIAS = '0'
+        const extraEnv = Object.keys(launched).length > 0 ? launched : undefined
+        const started = processes.start(current, { port: portOf(current.baseUrl), extraEnv })
         if (!started.ok) {
           return sendJson(res, 400, { ok: false, error: started.error, process: processes.view() })
+        }
+        if (current.updateRepo) {
+          current = { ...current, updateRepoApplied: current.updateRepo }
+          saveConfig(current)
         }
         // "A process was spawned" is not "the gateway answers": poll /health for a
         // few seconds and report which of the two actually happened.
         let health = { reachable: false }
         for (let attempt = 0; attempt < 24; attempt += 1) {
           await new Promise(resolve => setTimeout(resolve, 500))
-          health = await client.health()
+          health = await probeHealth()
           if (health.reachable) break
         }
         if (health.reachable) {
@@ -989,13 +1265,52 @@ export function apply(ctx, config = {}) {
           ready: health.reachable,
           process: processes.view(),
           started,
-          gateway: { reachable: health.reachable, health: health.data, error: health.error },
+          env: extraEnv ? Object.keys(extraEnv) : [],
+          gateway: { reachable: health.reachable, health: health.data, error: health.error, version: gatewayVersion || undefined },
         })
       }
 
       if (action === 'stop') {
         const stopped = await processes.stop({ port: portOf(current.baseUrl), directory: current.gatewayDir })
         return sendJson(res, stopped.ok ? 200 : 400, { ok: stopped.ok, error: stopped.error, process: processes.view() })
+      }
+
+      if (action === 'restart') {
+        // Stop, wait for the port to actually free, then start with the current env.
+        // The gateway takes a moment to release the socket after SIGTERM, and a
+        // start that races it fails with "address in use" — which reads to the user
+        // as "restart broke the gateway".
+        const stopped = await processes.stop({ port: portOf(current.baseUrl), directory: current.gatewayDir })
+        if (!stopped.ok) {
+          return sendJson(res, 400, { ok: false, error: stopped.error || '停止失败', process: processes.view() })
+        }
+        for (let attempt = 0; attempt < 20; attempt += 1) {
+          await new Promise(resolve => setTimeout(resolve, 250))
+          const probe = await client.health()
+          if (!probe.reachable) break
+        }
+        const launched = {}
+        if (current.updateRepo) launched.WB_UPDATE_REPO = current.updateRepo
+        if (current.intlModelAlias === false) launched.WB_INTL_MODEL_ALIAS = '0'
+        const extraEnv = Object.keys(launched).length > 0 ? launched : undefined
+        const started = processes.start(current, { port: portOf(current.baseUrl), extraEnv })
+        if (!started.ok) {
+          return sendJson(res, 400, { ok: false, error: started.error, process: processes.view() })
+        }
+        let health = { reachable: false }
+        for (let attempt = 0; attempt < 40; attempt += 1) {
+          await new Promise(resolve => setTimeout(resolve, 500))
+          health = await probeHealth()
+          if (health.reachable) break
+        }
+        if (health.reachable && current.autoLogin) await client.login()
+        return sendJson(res, health.reachable ? 200 : 202, {
+          ok: true,
+          ready: health.reachable,
+          process: processes.view(),
+          env: extraEnv || {},
+          gateway: { reachable: health.reachable, version: gatewayVersion || undefined, error: health.error },
+        })
       }
 
       if (action === 'probe') {
@@ -1016,6 +1331,259 @@ export function apply(ctx, config = {}) {
       return sendJson(res, 400, { ok: false, error: '未知操作，可用 start / stop / probe / detect' })
     }))
 
+    // --- release discovery --------------------------------------------------
+    // Three routes, mirroring the gateway's own update model: read the answer,
+    // ask for a fresh one, change what is being asked. None of them download or
+    // replace a file; the install step belongs to the gateway's own updater, and
+    // the panel only says whether that chain is reachable with the version found.
+    route(ROUTES.update, guard(async (req, res) => {
+      if (req.method !== 'GET') return sendJson(res, 405, { ok: false, error: 'method not allowed' })
+      // Refresh the gateway build first: the comparison is against it, and a
+      // gateway upgraded since the last poll must not keep comparing against the
+      // version read at activation.
+      const health = await probeHealth()
+      sendJson(res, 200, {
+        ok: true,
+        update: updates.status(),
+        gateway: {
+          reachable: health.reachable,
+          version: gatewayVersion || null,
+          error: health.error,
+        },
+        config: publicConfig(current),
+      })
+    }))
+
+    route(ROUTES.updateCheck, guard(async (req, res) => {
+      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'method not allowed' })
+      await probeHealth()
+      const status = await updates.check({ manual: true })
+      sendJson(res, 200, { ok: true, update: status, gateway: { version: gatewayVersion || null } })
+    }))
+
+    route(ROUTES.updatePreferences, guard(async (req, res) => {
+      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'method not allowed' })
+      const body = await readBody(req)
+      const patch = {}
+      if (body.background !== undefined) patch.background = body.background === true
+      if (body.source !== undefined) patch.source = normalizeSource(body.source)
+      updates.setPreferences(patch)
+      sendJson(res, 200, { ok: true, update: updates.status(), config: publicConfig(current) })
+    }))
+
+    // ---- model multipliers (both exits) ----------------------------------
+    //
+    // One reading per realm at a time; the last reading is kept on disk so a page
+    // reload still knows what changed. `POST` takes a fresh reading (and, for
+    // `refresh: true`, also asks the gateway to re-pull the catalogue first);
+    // `GET` answers the stored snapshot without touching the network.
+    const modelsStatePath = () => modelStatePath(path.dirname(configPath()))
+    let modelsState = null
+    const readModelsState = () => {
+      if (!modelsState) modelsState = loadModelState(modelsStatePath())
+      return modelsState
+    }
+
+    /** Read one realm's catalogue through the panel session. */
+    async function readRealmCatalog(realm) {
+      const result = await client.call('GET', `/v1/models?realm=${encodeURIComponent(realm)}`)
+      if (!result.ok) {
+        return { ok: false, realm, models: [], error: result.error || `HTTP ${result.status}`, needsLogin: result.needsLogin === true }
+      }
+      const payload = result.data || {}
+      return { ok: true, realm, models: modelsFromPayload(payload), catalog: payload.catalog || {} }
+    }
+
+    // The watcher only ever re-reads `/v1/models` — a panel route the gateway answers
+    // from its own cache. It never asks the gateway to pull from upstream, so the
+    // upstream WAF sees exactly the traffic it would see without this plugin.
+    const modelsWatcher = new ModelWatcher({
+      readRealm: readRealmCatalog,
+      statePath: modelsStatePath(),
+      getState: () => readModelsState(),
+      setState: state => { modelsState = state },
+      log: message => ctx.logger?.warn?.(message),
+      intervalMs: Math.max(0, Number(current.modelWatchMinutes) || 0) * 60_000,
+      now: () => new Date(),
+    })
+
+    route(ROUTES.models, guard(async (req, res) => {
+      /** Upstream truth from the gateway's own `/v3/config` archive. */
+      const upstream = () => {
+        const state = readModelsState()
+        return readUpstreamTruth(current.gatewayDir, {
+          cn: realmSnapshot(state, 'cn').models,
+          intl: realmSnapshot(state, 'intl').models,
+        })
+      }
+      if (req.method === 'GET') {
+        const state = readModelsState()
+        sendJson(res, 200, {
+          ok: true,
+          cn: realmSnapshot(state, 'cn'),
+          intl: realmSnapshot(state, 'intl'),
+          compare: compareRealms(realmSnapshot(state, 'cn').models, realmSnapshot(state, 'intl').models),
+          changes: Array.isArray(state.changes) ? state.changes.slice(-20).reverse() : [],
+          watcher: modelsWatcher.status(),
+          upstream: upstream(),
+        })
+        return
+      }
+      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'method not allowed' })
+      const body = await readBody(req)
+      // `realm: 'both'` is the default: the two exits are read together because the
+      // whole point is comparing them.
+      const wanted = body.realm === 'cn' || body.realm === 'intl' ? [body.realm] : ['cn', 'intl']
+      const refreshFirst = body.refresh === true
+      const readings = []
+      for (const realm of wanted) {
+        let refreshNote = ''
+        if (refreshFirst) {
+          // Ask the gateway to re-pull the catalogue from upstream. It rate-limits
+          // this to 30s per realm and answers 200 + ok:false with a reason when it
+          // declines, which is a normal outcome here, not a failure of the panel.
+          const pulled = await client.call('POST', '/catalog/refresh', { realm })
+          refreshNote = pulled.ok
+            ? String(pulled.data?.msg || '已向上游重新拉取')
+            : String(pulled.data?.msg || pulled.error || '网关未刷新目录')
+        }
+        const read = await readRealmCatalog(realm)
+        readings.push({ ...read, refreshNote })
+      }
+
+      const ok = readings.some(item => item.ok)
+      let diffFor = realm => ({ added: [], removed: [], changed: [] })
+      if (ok) {
+        let state = readModelsState()
+        for (const reading of readings) {
+          if (!reading.ok) continue
+          const recorded = recordReading(state, reading.realm, reading.models)
+          state = recorded.state
+          reading.first = recorded.first
+          reading.diff = recorded.diff
+          reading.fetchedAt = recorded.fetchedAt
+        }
+        modelsState = state
+        try {
+          saveModelState(modelsStatePath(), state)
+        } catch (error) {
+          // Losing the snapshot is not worth failing the read over; the page still
+          // gets the numbers, it just will not remember them next time.
+          log(`models: could not save snapshot (${error.message})`)
+        }
+      }
+
+      const state = readModelsState()
+      sendJson(res, 200, {
+        ok,
+        cn: realmSnapshot(state, 'cn'),
+        intl: realmSnapshot(state, 'intl'),
+        compare: compareRealms(realmSnapshot(state, 'cn').models, realmSnapshot(state, 'intl').models),
+        changes: Array.isArray(state.changes) ? state.changes.slice(-20).reverse() : [],
+        readings: readings.map(item => ({
+          realm: item.realm,
+          ok: item.ok,
+          error: item.error || '',
+          refreshNote: item.refreshNote || '',
+          count: item.models.length,
+          first: item.first === true,
+          fetchedAt: item.fetchedAt || '',
+          added: item.diff ? item.diff.added.length : 0,
+          removed: item.diff ? item.diff.removed.length : 0,
+          changed: item.diff ? item.diff.changed.length : 0,
+          changedDetail: item.diff ? item.diff.changed.slice(0, 20) : [],
+        })),
+        watcher: modelsWatcher.status(),
+      })
+    }))
+
+    // Background multiplier watch. It re-reads only the gateway's cached catalogue,
+    // so it costs nothing upstream; `modelWatchMinutes: 0` turns it off.
+    ctx.effect(() => modelsWatcher.start(), 'dsh-workbuddy-hub: model multiplier watch')
+
+    // ---- free-first routing for the automatic daily activity --------------
+    //
+    // The gateway's automatic order is "preferred model, then free models", and on
+    // the intl exit the preferred model is DeepSeek Flash — which the gateway's own
+    // alias sends to the *paid* `-sg` build. So the first candidate always costs
+    // credits and the free ones behind it are never reached.
+    //
+    // This route computes the order the user asked for — free first, paid only as a
+    // fallback — from the upstream's real prices, and can persist it as the
+    // gateway's explicit candidate list (`/settings/save` → `daily_chat_models`),
+    // which the gateway then uses in exactly that order.
+    route(ROUTES.modelRouting, guard(async (req, res) => {
+      const state = readModelsState()
+      const upstream = readUpstreamTruth(current.gatewayDir, {
+        cn: realmSnapshot(state, 'cn').models,
+        intl: realmSnapshot(state, 'intl').models,
+      })
+      const settings = await client.call('GET', '/settings')
+      const storedRaw = settings.ok && settings.data && settings.data.daily_chat_models
+      const stored = Array.isArray(storedRaw) ? storedRaw.map(item => String(item ?? '').trim()).filter(Boolean) : []
+      const preferFlash = settings.ok && settings.data ? settings.data.daily_chat_prefer_flash !== false : true
+
+      // What the gateway would try today, per realm: preferred model + free models.
+      const plan = {}
+      for (const realm of ['cn', 'intl']) {
+        const realmModels = upstream.realms[realm] && upstream.realms[realm].available
+          ? upstream.realms[realm].models
+          : []
+        const prices = {}
+        const nameById = {}
+        for (const row of realmModels) {
+          prices[row.id] = { value: row.value, credits: row.credits, source: row.source }
+          nameById[row.id] = row.name
+        }
+        // The automatic order the gateway builds: Flash first (when preferred),
+        // then the free catalogue models in catalogue order.
+        const automatic = []
+        if (preferFlash && realm === 'intl') automatic.push('deepseek-v4.1-flash')
+        for (const row of realmModels) {
+          if (!automatic.includes(row.id) && row.value === 0) automatic.push(row.id)
+        }
+        const lead = 'deepseek-v4.1-flash'
+        // `freeFirstOrder` judges free-ness on the outbound id, so the intl alias
+        // (flash → -sg) counts against Flash instead of making it look free.
+        const aliasOff = current.intlModelAlias === false
+        const ranked = freeFirstOrder(automatic, prices, lead, realm, aliasOff ? { WB_INTL_MODEL_ALIAS: '0' } : process.env)
+        plan[realm] = {
+          ...ranked,
+          automatic,
+          names: ranked.order.map(id => nameById[id] || id),
+          effective: stored.length > 0 ? 'panel' : 'auto',
+          stored: stored,
+        }
+      }
+
+      if (req.method === 'GET') {
+        sendJson(res, 200, { ok: true, plan, preferFlash, stored })
+        return
+      }
+      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'method not allowed' })
+      const body = await readBody(req)
+      const realm = body.realm === 'cn' || body.realm === 'intl' ? body.realm : 'intl'
+      const requested = Array.isArray(body.models) ? body.models : []
+      const order = requested.map(item => String(item ?? '').trim()).filter(Boolean).slice(0, 8)
+      if (body.apply === true) {
+        // `models: []` clears the key and returns the gateway to automatic mode.
+        const saved = await client.call('POST', '/settings/save', { daily_chat_models: order })
+        if (!saved.ok) {
+          sendJson(res, 200, { ok: false, error: saved.error || '保存失败', plan: plan[realm] })
+          return
+        }
+        sendJson(res, 200, {
+          ok: true,
+          applied: order,
+          message: order.length > 0
+            ? `已把每日活跃候选固定为：${order.join(' → ')}`
+            : '已清空候选列表，恢复网关自动选择',
+        })
+        return
+      }
+      sendJson(res, 200, { ok: true, plan: plan[realm] })
+    }))
+
     ctx.effect(() => () => {
       for (const dispose of disposers) {
         try {
@@ -1029,6 +1597,11 @@ export function apply(ctx, config = {}) {
       // "the gateway died and now I am asked for the password again". The gateway
       // outlives the plugin; stop it explicitly from 设置 → 网关进程.
     })
+
+    // The discovery loop runs only while background checks are enabled; turning
+    // the preference off leaves the timer running but every tick exits at the
+    // preference check, and disabling the plugin stops it outright.
+    ctx.effect(() => updates.start(), 'dsh-workbuddy-hub: release discovery')
   })
 }
 
@@ -1061,6 +1634,18 @@ const PANEL_PATH_PREFIXES = [
  * responses, images, videos) stays blocked.
  */
 const READ_ONLY_DATA_PLANE_PATHS = ['/v1/models']
+
+/**
+ * The only panel routes whose answer is a file rather than JSON.
+ *
+ * Deliberately a positive list: the download route streams whatever the gateway
+ * sends without parsing it, so it must never be able to reach a data-plane or
+ * management route by asking nicely.
+ */
+const DOWNLOADABLE_PANEL_PATHS = new Set([
+  '/settings/data-backup/export',
+  '/logs/export',
+])
 
 function isAllowedPanelPath(pathname) {
   if (pathname === '/health' || pathname === '/realm' || pathname === '/panel/status') return true

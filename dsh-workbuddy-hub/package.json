@@ -1,9 +1,9 @@
 {
   "name": "dsh-workbuddy-hub",
-  "version": "0.1.0",
+  "version": "0.4.2",
   "private": true,
   "type": "module",
-  "description": "WorkBuddy 网关中枢 for DeepSeek Harness: a left-sidebar console for a local workbuddy2api-hub gateway — overview, gateway, accounts, usage, automation, settings and logs.",
+  "description": "WorkBuddy 网关中枢 for DeepSeek Harness: a left-sidebar console for a local workbuddy2api-hub gateway — overview, gateway, accounts, usage, automation, settings, logs and release updates.",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
@@ -16,12 +16,18 @@
     "lib",
     "src/client",
     "scripts",
+    "test/*.mjs",
     "cordis.patch.yml",
     "locale/*.json",
     "docs",
     "icon.svg",
     "README.md"
   ],
+  "scripts": {
+    "build": "node scripts/build-client.mjs",
+    "check": "node scripts/check.mjs",
+    "test": "node test/updates.mjs && node test/host-routes.mjs"
+  },
   "keywords": [
     "dsh",
     "dsh-plugin",
@@ -30,7 +36,8 @@
     "gateway",
     "account-pool",
     "usage",
-    "automation"
+    "automation",
+    "updates"
   ],
   "dsh": {
     "bundle": {

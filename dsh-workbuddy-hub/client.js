@@ -125,6 +125,19 @@ function fmtClock(v) {
   } catch { return '—' }
 }
 
+/**
+ * An ISO-8601 timestamp rendered in local time, or '—'.
+ *
+ * The update routes report ISO strings (they are JSON, not the gateway's epoch
+ * seconds), and printing one verbatim would put `2026-11-30T09:54:56Z` next to
+ * local-time values on every other page.
+ */
+function fmtIso(v) {
+  const text = str(v)
+  if (!text) return '—'
+  return fmtTime(text)
+}
+
 /** "3 分钟前" style relative text from epoch seconds. */
 function fmtAgo(v) {
   if (v === null || v === undefined || v === '') return '—'
@@ -194,6 +207,29 @@ function pick(source, ...keys) {
   return undefined
 }
 
+/**
+ * How soon this account's soonest credit package expires, in hours.
+ *
+ * The balance snapshot carries `earliest_expiring.days_left`, which the upstream
+ * rounds to 0.1 day; v2.3.5 added `expiringSeconds`, computed from `expire_time`
+ * at the moment the account was selected. Prefer the exact figure and fall back
+ * to the rounded one so an older gateway still gets a badge.
+ */
+function expiringHours(account) {
+  const a = obj(account)
+  const exact = Number(a.expiringSeconds)
+  if (Number.isFinite(exact) && exact > 0) return exact / 3600
+  const days = Number(obj(obj(a.credits).earliest_expiring).days_left)
+  if (Number.isFinite(days) && days > 0) return days * 24
+  return 0
+}
+
+/** The window the gateway counts as "soon", in days, when it reports one. */
+function expiringWindowDays(account) {
+  const days = Number(obj(account).expiringWindowDays)
+  return Number.isFinite(days) && days > 0 ? days : 7
+}
+
 // ---------------------------------------------------------------------------
 // account health
 // ---------------------------------------------------------------------------
@@ -214,6 +250,12 @@ function accountState(account) {
   const a = obj(account)
   const expiresIn = str(a.expiresIn)
   const isTokenBad = a.tokenExpired === true || expiresIn === 'expired'
+  // `nonRenewable` / `refreshRevoked` arrived with the gateway's invalid_grant
+  // diagnosis (v2.3.3): the refresh token was rotated away by another machine,
+  // so re-reading credentials cannot help — only a fresh sign-in can. Leaving it
+  // out of the precedence would paint such an account green until its access
+  // token happened to expire.
+  const isNonRenewable = a.nonRenewable === true || a.refreshRevoked === true
   const left = seconds => fmtDuration(seconds)
 
   if (a.accountBanned === true) return { tone: 'bad', label: '账号封禁', rank: 9, title: '上游已封禁该账号（403 / code 11140），已停止派发与自动任务。官方申诉解封后请在面板手动启用。' }
@@ -223,6 +265,12 @@ function accountState(account) {
       : { tone: 'idle', label: '已停用', rank: 7 }
   }
   if (isTokenBad) return { tone: 'bad', label: '凭证失效', rank: 8, title: '登录凭证已失效（上游返回 401 或已过期），请重新登录' }
+  if (isNonRenewable) return {
+    tone: 'bad',
+    label: '不可续期',
+    rank: 8,
+    title: 'refresh token 已被上游吊销（常见原因：同一账号在多台机器或与官方客户端同时续期）。重新扫码登录才会恢复；自动刷新不会成功。',
+  }
   if (a.reserveBlocked === true) return { tone: 'warn', label: '保留积分', rank: 4 }
   if (a.dailyLimitBlocked === true) return { tone: 'warn', label: '日限额', rank: 4, title: `今日已用 ${fmtCompact(a.dailyTokensToday)} / ${fmtCompact(a.dailyTokenLimit)} token，暂停接单（本地 0 点恢复）` }
   if (a.creditLimitReached === true) return { tone: 'warn', label: '积分限额', rank: 4, title: `今日已消费 ${fmtCredits(a.dailyCreditsToday)} / ${fmtCredits(a.dailyCreditLimit)} 积分，仅免费模型可用` }
@@ -324,6 +372,127 @@ async function gwData(path, options) {
   return { ...result, payload: obj(result.data) }
 }
 
+// ---------------------------------------------------------------------------
+// update discovery — the plugin's own routes, not the gateway's
+//
+// The panel asks its Host half whether a newer gateway release exists, because
+// the gateway's own check answers with the repository baked into its build (older
+// portable packages point at one that no longer exists and report HTTP 404). These
+// three calls are what the 更新 page drives; the *install* step still belongs to
+// the gateway, and is issued through the ordinary `/call` passthrough.
+// ---------------------------------------------------------------------------
+
+/** Current answer + the gateway build it was compared against. */
+async function fetchUpdate() {
+  const { data } = await hostFetch('/update', { headers: { Accept: 'application/json' } })
+  if (data.ok !== true) throw new Error(str(data.error) || '更新状态读取失败')
+  return data
+}
+
+/** Run one discovery now; ignores both windows because a click asked for it. */
+async function checkUpdate() {
+  const { data } = await postJson('/update/check', {})
+  if (data.ok !== true) throw new Error(str(data.error) || '检查更新失败')
+  return obj(data.update)
+}
+
+/**
+ * Read the free-first routing plan (Host computes it from upstream prices).
+ */
+async function fetchModelRouting() {
+  const { data } = await hostFetch('/model-routing', { headers: { Accept: 'application/json' } })
+  if (data.ok !== true) throw new Error(str(data.error) || '模型路由读取失败')
+  return data
+}
+
+/**
+ * Apply a candidate order to the gateway's daily-activity setting.
+ *
+ * `models: []` clears the key and hands choice back to the gateway's automatic
+ * mode. The order is used verbatim by the gateway (`daily_chat_models`), which is
+ * the only way to guarantee "free first, paid only as fallback".
+ */
+async function applyModelRouting(models, realm) {
+  const { data } = await postJson('/model-routing', { models: models || [], realm: realm || 'intl', apply: true })
+  if (data.ok !== true) throw new Error(str(data.error) || '应用失败')
+  return data
+}
+
+/** Persist the background switch and/or the update source. */
+async function saveUpdatePreferences(patch) {
+  const { data } = await postJson('/update/preferences', patch || {})
+  if (data.ok !== true) throw new Error(str(data.error) || '保存失败')
+  return obj(data.update)
+}
+
+/**
+ * Read the stored model-multiplier snapshot (no network on the gateway side).
+ *
+ * `/models` is a **Host** route — the Host keeps the per-exit snapshots and their
+ * diff history — so this must go through `hostFetch`, not the gateway `/call`
+ * passthrough. Reading it through the passthrough is how the panel once showed
+ * "尚未读取" with two full catalogues sitting in the snapshot.
+ */
+async function fetchModels() {
+  const { data } = await hostFetch('/models', { headers: { Accept: 'application/json' } })
+  if (data.ok !== true) throw new Error(str(data.error) || '模型倍率读取失败')
+  return data
+}
+
+/**
+ * Take a fresh reading of one or both exits.
+ *
+ * `refresh: true` also asks the gateway to re-pull its catalogue from upstream
+ * (rate limited by the gateway to once per 30s per exit). Returns the same shape
+ * as `fetchModels()` plus a `readings` array describing this pass.
+ */
+async function readModels(options) {
+  const opts = options || {}
+  const { data } = await postJson('/models', { realm: opts.realm || 'both', refresh: opts.refresh === true })
+  if (data.ok !== true) throw new Error(str(data.error) || '模型倍率读取失败')
+  return data
+}
+
+/**
+ * Ask the Host to fetch one of the gateway's file routes and hand it to the browser.
+ *
+ * `/api/workbuddy-hub/download` streams the gateway's own response (a ZIP backup or
+ * a log export) with the Host's panel session attached, so a route whose answer is
+ * not JSON is still reachable from a button. Only two routes are admitted there.
+ */
+function downloadFromGateway(pathname, query) {
+  const body = JSON.stringify({ path: pathname, query: query || {} })
+  return fetch(`${API_BASE}/download`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body,
+  }).then(async response => {
+    if (!response.ok) {
+      let reason = `HTTP ${response.status}`
+      try {
+        const data = await response.json()
+        reason = str(data.error) || reason
+      } catch { /* not JSON: keep the status */ }
+      throw new Error(reason)
+    }
+    const disposition = response.headers.get('Content-Disposition') || ''
+    const match = /filename="?([^";]+)"?/i.exec(disposition)
+    const fallback = pathname.split('/').filter(Boolean).pop() || 'download'
+    const name = match ? match[1] : `${fallback}.bin`
+    return response.blob().then(blob => {
+      const url = URL.createObjectURL(blob)
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.download = name
+      document.body.appendChild(anchor)
+      anchor.click()
+      anchor.remove()
+      setTimeout(() => URL.revokeObjectURL(url), 2000)
+      return { name, bytes: blob.size }
+    })
+  })
+}
+
 /**
  * POST one panel action and interpret the gateway's reply convention.
  *
@@ -347,6 +516,21 @@ async function gwAction(path, body) {
 function actionNotice(label, outcome) {
   if (!outcome.ok) return { tone: 'bad', text: `${label}失败：${outcome.message}` }
   return { tone: 'ok', text: outcome.message ? `${label}：${outcome.message}` : `${label}已完成` }
+}
+
+/**
+ * The "served by a fallback model" marker, when the gateway reports one.
+ *
+ * `fallback_from` arrived with the model-6004 ladder (v2.3.3): the request asked
+ * for one model and was answered by another. Without the marker the request list
+ * credits the cheaper model that actually ran, and the reader has no way to see
+ * the substitution — which is exactly the fact a debugging reader is looking for.
+ */
+function fallbackNote(row) {
+  const item = obj(row)
+  const from = str(item.fallback_from)
+  if (!from) return null
+  return { from, to: str(item.model) || '—', label: `降级自 ${from}` }
 }
 
 // ---------------------------------------------------------------------------
@@ -708,6 +892,11 @@ const CSS = `
 .wbx-pill[data-tone="bad"] .wbx-pill-dot{background:var(--wbx-bad)}
 .wbx-pill[data-tone="idle"]{border-color:var(--wbx-border);background:var(--wbx-surface-inset)}
 .wbx-pill[data-tone="idle"] .wbx-pill-dot{background:var(--wbx-idle)}
+/* "In progress" needs its own tone: without it an unmatched data-tone falls through
+   to the base rule, which is the green success pill — a running install would read
+   as a finished one. */
+.wbx-pill[data-tone="accent"]{border-color:color-mix(in srgb,var(--wbx-accent) 38%,var(--wbx-border));background:color-mix(in srgb,var(--wbx-accent) 9%,var(--wbx-surface-card))}
+.wbx-pill[data-tone="accent"] .wbx-pill-dot{background:var(--wbx-accent)}
 .wbx-chip{display:inline-flex;align-items:center;gap:4px;height:19px;padding:0 6px;border-radius:6px;border:1px solid var(--wbx-border);background:var(--wbx-surface-inset);color:var(--wbx-text-2);font-size:10.5px;font-weight:500;white-space:nowrap;font-variant-numeric:tabular-nums;max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .wbx-chip[data-tone="ok"]{border-color:color-mix(in srgb,var(--wbx-ok) 32%,var(--wbx-border));background:color-mix(in srgb,var(--wbx-ok) 8%,var(--wbx-surface-card));color:var(--wbx-ok)}
 .wbx-chip[data-tone="warn"]{border-color:color-mix(in srgb,var(--wbx-warn) 32%,var(--wbx-border));background:color-mix(in srgb,var(--wbx-warn) 8%,var(--wbx-surface-card));color:var(--wbx-warn)}
@@ -1022,6 +1211,37 @@ const CSS = `
 .wbx-auto-check-title{font-size:12.5px;font-weight:600;color:var(--wbx-text)}
 .wbx-auto-check-state{font-style:normal;font-size:11.5px;color:var(--wbx-text-2)}
 .wbx-auto-check-state[data-on="true"]{color:var(--wbx-ok)}
+
+/* ---- 更新页 ---- */
+/* The version card is the one place a "have / want" pair is a sentence, not a
+   table row: the two numbers are the whole message, so they get their own
+   scale and an arrow between them. */
+.wbx-update-pair{display:flex;align-items:center;gap:12px;flex-wrap:wrap;min-width:0;padding:11px 13px;border:1px solid var(--wbx-border);border-radius:11px;background:var(--wbx-surface-inset)}
+.wbx-update-version{display:flex;flex-direction:column;gap:2px;min-width:0}
+.wbx-update-version-k{font-size:10.5px;color:var(--wbx-text-2);letter-spacing:.02em}
+.wbx-update-version-v{font-size:20px;font-weight:700;line-height:1.15;font-variant-numeric:tabular-nums;color:var(--wbx-text);overflow-wrap:anywhere}
+.wbx-update-version-v[data-tone="accent"]{color:var(--wbx-accent)}
+.wbx-update-version-v[data-tone="warn"]{color:var(--wbx-warn)}
+.wbx-update-version-v[data-tone="idle"]{color:var(--wbx-text-2)}
+.wbx-update-arrow{font-size:16px;color:var(--wbx-text-2);flex:0 0 auto}
+.wbx-update-headline{margin:0;font-size:12px;color:var(--wbx-text-2);line-height:1.6}
+/* Release notes are plain text (white-space:pre-wrap): the gateway's changelog
+   is markdown and rendering it would need a parser this bundle does not ship. */
+.wbx-update-notes{margin:0;padding:10px 12px;border:1px solid var(--wbx-border);border-radius:10px;background:var(--wbx-surface-inset);max-height:260px;overflow:auto;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;line-height:1.7;color:var(--wbx-text);white-space:pre-wrap;overflow-wrap:anywhere}
+.wbx-update-link{font-size:12px;color:var(--wbx-accent);text-decoration:none;border-bottom:1px dashed color-mix(in srgb,var(--wbx-accent) 45%,transparent);overflow-wrap:anywhere}
+.wbx-update-link:hover{border-bottom-style:solid}
+.wbx-update-link:focus-visible{outline:2px solid var(--wbx-accent);outline-offset:2px}
+.wbx-update-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px;min-width:0}
+.wbx-update-row[data-current="true"]{background:color-mix(in srgb,var(--wbx-accent) 7%,var(--wbx-surface-card))}
+.wbx-steps{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--wbx-text-2);line-height:1.65}
+.wbx-steps b{color:var(--wbx-text);font-weight:600}
+.wbx-steps code,.wbx-mono-strong{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;color:var(--wbx-text)}
+/* A header chip that is also a jump link: it must look like the chips beside it
+   and still read as clickable, so it keeps the chip frame and only gains a
+   pointer + hover outline. */
+.wbx-chip-btn{cursor:pointer;font:inherit;font-size:11px;line-height:1.5;border:1px solid color-mix(in srgb,var(--wbx-warn) 42%,var(--wbx-border));background:color-mix(in srgb,var(--wbx-warn) 8%,var(--wbx-surface-card));color:var(--wbx-warn);padding:1px 7px;border-radius:999px;white-space:nowrap}
+.wbx-chip-btn:hover{background:color-mix(in srgb,var(--wbx-warn) 16%,var(--wbx-surface-card))}
+.wbx-chip-btn:focus-visible{outline:2px solid var(--wbx-warn);outline-offset:2px}
 `
 
     // ===== src/client/03-ui.js =====
@@ -1090,7 +1310,10 @@ function Btn(props) {
     'data-selected': p.selected === true ? 'true' : undefined,
     'aria-pressed': p.selected === undefined ? undefined : (p.selected ? 'true' : 'false'),
     onClick: p.onClick,
-  }, p.busy ? '…' : p.children)
+    // A busy button says '…' by default. Where the work takes tens of seconds and has
+    // named stages (installing a release), the caller passes `busyLabel` instead so
+    // the button keeps telling the user what is happening rather than going blank.
+  }, p.busy ? (p.busyLabel || '…') : p.children)
 }
 
 function Switch(props) {
@@ -1386,23 +1609,43 @@ function fmtWindow(value) {
 }
 
 /**
+ * Parse a catalogue `credits` string into a number, or null.
+ *
+ * The upstream writes this field loosely. Alongside the expected `x0.11` it also
+ * ships `x0.34 credits` and `x1.33 credits` — the trailing word is part of the
+ * value, not decoration. Treating the whole string as a number made
+ * `Number('1.33 credits')` NaN, and the old badge then printed that raw string:
+ * the multiplier silently disappeared for exactly the models whose entry was
+ * wordier, which is the one thing this column exists to show.
+ *
+ * Returns null when there is no usable number, so the caller shows '—' instead of
+ * inventing a price.
+ */
+function parseCredits(value) {
+  const raw = str(value).trim()
+  if (!raw) return null
+  // First number in the string: covers `x0.11`, `x0.34 credits`, `0.11`, `×1.33`.
+  const match = raw.match(/-?\d+(?:\.\d+)?/)
+  if (!match) return null
+  const parsed = Number(match[0])
+  return Number.isFinite(parsed) ? parsed : null
+}
+
+/**
  * Turn the catalog's `credits` field into a badge.
  *
- * The gateway emits `x0.00` for a free model, `x0.11` for a multiplier, and on
- * some upstream entries the literal string `credits` (no number at all). Only a
- * parsed number earns a ratio badge; anything else is shown as-is so the panel
- * never invents a price.
+ * `value` is carried alongside the text so callers can compare multipliers across
+ * realms and across refreshes without re-parsing the display string.
  */
 function creditsBadge(credits) {
   const raw = str(credits).trim()
-  if (!raw) return { kind: 'none', text: '—' }
-  const numeric = raw.replace(/^x/i, '').trim()
-  const value = Number(numeric)
-  if (!Number.isFinite(value)) {
-    return { kind: 'unknown', text: raw }
+  if (!raw) return { kind: 'none', text: '—', value: null }
+  const value = parseCredits(raw)
+  if (value === null) {
+    return { kind: 'unknown', text: raw, value: null, title: `上游返回的倍率不是数字：${raw}` }
   }
-  if (value === 0) return { kind: 'free', text: '限时免费 0.00x' }
-  return { kind: 'ratio', text: `${value}x` }
+  if (value === 0) return { kind: 'free', text: '限时免费 0.00x', value: 0 }
+  return { kind: 'ratio', text: `${value.toFixed(2)}x`, value }
 }
 
 /** Capability badges derived from the several spellings the catalog uses. */
@@ -2285,9 +2528,19 @@ function OverviewModule(props) {
               h('tbody', null, visibleRows.map((row, index) => {
                 const item = obj(row)
                 const accountName = nicknameOf.get(str(item.account)) || str(item.account).slice(0, 8)
+                const fallback = fallbackNote(item)
                 return h('tr', { key: `${str(item.at)}-${index}` },
                   h('td', { className: 'wbx-mono', title: fmtTime(item.at) }, fmtTime(item.at)),
-                  h('td', { title: str(item.model) }, str(item.model) || '—'),
+                  h('td', { title: str(item.model) },
+                    str(item.model) || '—',
+                    fallback
+                      ? h('span', {
+                          className: 'wbx-mini-chip',
+                          'data-tone': 'warn',
+                          title: `原请求模型 ${fallback.from}，本次由 ${fallback.to} 服务`,
+                          style: { marginLeft: '5px' },
+                        }, '降级')
+                      : null),
                   h('td', { title: str(item.account) }, accountName || '—'),
                   h('td', { title: str(item.key_name) || str(item.key) }, str(item.key_name) || str(item.key) || '—'),
                   h('td', { title: str(item.proxy_exit) }, str(item.proxy_exit) || '—'),
@@ -2327,11 +2580,14 @@ function OverviewModule(props) {
 // so a button never quietly means "this page" or "the entire pool".
 // ---------------------------------------------------------------------------
 
-// The table below switches between the two views the reference page groups;
-// 签到与活跃记录 is a stacked section rather than a tab, so it is not listed here.
+// The table below switches between the two views the reference page groups; 签到与活跃记录
+// is a stacked section rather than a tab, so it is not listed here. 模型倍率 is a view
+// over the two exits' catalogues, not a list of accounts, but it belongs beside the
+// account controls the user reads it with.
 const ACCOUNT_TABS = [
   { id: 'list', label: '账号列表' },
   { id: 'disabled', label: '当前禁用' },
+  { id: 'models', label: '模型倍率' },
 ]
 
 /** Shorten a uuid to the 8-character form the gateway's panel shows. */
@@ -2340,10 +2596,56 @@ function shortId(value) {
   return text ? text.slice(0, 8) : ''
 }
 
+/**
+ * Whether a realm runs the Buddy 加油站 sign-in program.
+ *
+ * This mirrors the gateway's own `has_checkin` realm constant (`wb_accounts`
+ * REALMS): 国内版 True, 国际版 False. 加油站 is a CN-only program — the intl exit
+ * has no such endpoint, so an intl account can never check in no matter what the
+ * panel shows. The gateway exposes no route carrying `has_checkin`, so the panel
+ * keeps its own copy; if a future build adds check-in to another exit, this moves
+ * with it.
+ */
+function realmHasCheckin(realm) {
+  return str(realm) === 'cn'
+}
+
+/**
+ * The timestamp proving this account's 成长计划 counted for the day, or ''.
+ *
+ * The two exits advance the same growth system through different mechanisms, and
+ * reading only one of them made half the table look like it had no record:
+ *
+ *   国内版  `lastActivityReport` — the daily 对话活跃上报 that lights up 连登
+ *   国际版  `lastDailyChat`      — the daily 活跃对话 on the web channel
+ *
+ * `lastDailyChat` is intl-only by construction (`can_daily_chat()` returns False
+ * for every other realm), so a CN account can never carry it — which is exactly
+ * why every CN row read 「无本地记录」 while the evidence sat in the other field.
+ */
+function growthEvidence(account) {
+  const a = obj(account)
+  return str(a.realm) === 'cn'
+    ? (str(a.lastActivityReport) || str(a.lastDailyChat))
+    : (str(a.lastDailyChat) || str(a.lastActivityReport))
+}
+
+/** 'MM-DD' from a gateway timestamp, or '' when it is not a readable date. */
+function shortDay(value) {
+  const text = str(value)
+  if (!text) return ''
+  const match = text.match(/^(\d{4})-(\d{2})-(\d{2})/)
+  return match ? `${match[2]}-${match[3]}` : ''
+}
+
 function accountRealmLabel(realm) {
   const value = str(realm)
   if (value === 'intl') return '国际版'
   if (value === 'cn') return '国内版'
+  // The gateway gained a third exit (CodeArts, in-process Huawei Cloud) in
+  // v2.3.0; an account from it reports realm 'codearts' and must not read as
+  // "未知" in a table that already shows the other two in Chinese.
+  if (value === 'codearts') return 'CodeArts'
   return value || '未知'
 }
 
@@ -2385,22 +2687,30 @@ function settleTargets(path, body, receipts) {
   return arr(b.uids).map(str).filter(Boolean)
 }
 
+/**
+ * The tail of a disabled reason, keyed by the shared state label.
+ *
+ * Derived from `accountState()` so this list can never contradict the badge in
+ * the table beside it.
+ */
+const DISABLED_REASONS = {
+  账号封禁: '需官方申诉',
+  已停用: '需手动启用',
+  '已停用 · 任务中': '不接流量但仍做任务',
+  凭证失效: '需重新登录',
+  不可续期: 'refresh token 已被吊销 · 需重新扫码登录',
+  保留积分: '保留额度未达门槛',
+  日限额: '次日 0 点恢复',
+  积分限额: '仅免费模型可用',
+}
+
 /** Why an account is currently not serving, for the 当前禁用 group. */
 function disabledReason(account) {
   const a = obj(account)
   const state = accountState(a)
-  // Derive from the shared state so this list can never call an account banned
-  // while the table next to it paints the same account green.
-  const tail = {
-    账号封禁: ' · 需官方申诉',
-    已停用: ' · 需手动启用',
-    '已停用 · 任务中': ' · 不接流量但仍做任务',
-    凭证失效: ' · 需重新登录',
-    保留积分: ' · 保留额度未达门槛',
-    日限额: ' · 次日 0 点恢复',
-    积分限额: ' · 仅免费模型可用',
-  }[state.label]
-  return `${state.label}${tail || (state.title ? ` · ${state.title}` : '')}`
+  const tail = DISABLED_REASONS[state.label]
+  if (tail) return `${state.label} · ${tail}`
+  return `${state.label}${state.title ? ` · ${state.title}` : ''}`
 }
 
 function AccountTableRow(props) {
@@ -2409,9 +2719,11 @@ function AccountTableRow(props) {
   const selected = p.selected === true
   const credits = obj(a.credits)
   const tier = obj(a.tier)
-  const expiring = obj(credits.earliest_expiring)
   const activity = accountActivityLabel(a)
-  const daysLeft = num(expiring.days_left)
+  // Exact remaining time when the gateway reports `expiringSeconds`; the rounded
+  // `days_left` is only the fallback for an older build.
+  const expiringLeft = expiringHours(a)
+  const expiringWin = expiringWindowDays(a)
   const [confirming, setConfirming] = React.useState('')
   const busyKey = p.busy || ''
 
@@ -2487,12 +2799,43 @@ function AccountTableRow(props) {
         activity.text)),
     h('td', { className: 'wbx-td-chips' },
       h('div', { className: 'wbx-act-chips' },
-        str(a.lastCheckin)
-          ? h('span', { className: 'wbx-mini-chip', 'data-tone': 'ok' }, `Buddy 加油站·已领`)
-          : h('span', { className: 'wbx-mini-chip' }, 'Buddy 加油站·未签'),
-        str(a.lastDailyChat)
-          ? h('span', { className: 'wbx-mini-chip' }, '成长计划·有记录')
-          : h('span', { className: 'wbx-mini-chip' }, '成长计划·无本地记录'))),
+        // 加油站 is a CN-only program. On the intl exit there is nothing to claim,
+        // so saying 「未签」 would be telling the user to do something impossible —
+        // state the absence instead.
+        realmHasCheckin(a.realm)
+          ? (str(a.lastCheckin)
+              ? h('span', {
+                  className: 'wbx-mini-chip',
+                  'data-tone': 'ok',
+                  title: `上次 Buddy 加油站签到：${str(a.lastCheckin)}`,
+                }, `Buddy 加油站·已领 ${shortDay(a.lastCheckin)}`.trim())
+              : h('span', {
+                  className: 'wbx-mini-chip',
+                  title: '该账号今天还没签到；点上方「Buddy 加油站签到」批量领取',
+                }, 'Buddy 加油站·未签'))
+          : h('span', {
+              className: 'wbx-mini-chip',
+              'data-tone': 'idle',
+              title: 'Buddy 加油站是国内版专属项目，国际版没有这个签到入口（网关 has_checkin=False）。'
+                + '国际版的每日活跃由「成长计划」承担。',
+            }, '加油站·国内版专属'),
+        (() => {
+          const evidence = growthEvidence(a)
+          // 成长计划 advances through a different field per exit; show which one and
+          // when, so 「有记录」 is checkable instead of a bare claim.
+          return evidence
+            ? h('span', {
+                className: 'wbx-mini-chip',
+                'data-tone': 'ok',
+                title: `${str(a.realm) === 'cn' ? '对话活跃上报' : '每日活跃对话'}：${evidence}`,
+              }, `成长计划·有记录 ${shortDay(evidence)}`.trim())
+            : h('span', {
+                className: 'wbx-mini-chip',
+                title: str(a.realm) === 'cn'
+                  ? '还没有对话活跃上报记录（lastActivityReport 为空）。跑一次「成长活跃上报」即可。'
+                  : '还没有每日活跃对话记录（lastDailyChat 为空）。跑一次「每日活跃」即可。',
+              }, '成长计划·无记录')
+        })())),
     h('td', { className: 'wbx-td-proxy' },
       h('select', {
         className: 'wbx-select wbx-select--mini',
@@ -2524,8 +2867,12 @@ function AccountTableRow(props) {
               h('span', { className: 'wbx-credit-size' }, ` / ${fmtCredits(size)}`))
           : h('span', { className: 'wbx-muted' }, '—'),
         h('div', { className: 'wbx-credit-sub' },
-          daysLeft > 0 && daysLeft <= 7
-            ? h('span', { className: 'wbx-mini-chip', 'data-tone': 'warn' }, `${Math.round(daysLeft)}天内到期`)
+          expiringLeft > 0 && expiringLeft <= expiringWin * 24
+            ? h('span', {
+                className: 'wbx-mini-chip',
+                'data-tone': 'warn',
+                title: `最早一笔积分包约 ${fmtDuration(expiringLeft * 3600)} 后到期；网关按临期优先派单`,
+              }, expiringLeft < 48 ? `${fmtDuration(expiringLeft * 3600)}内到期` : `${Math.round(expiringLeft / 24)}天内到期`)
             : null,
           h('button', {
             type: 'button',
@@ -2568,6 +2915,16 @@ function ActivityPanel(props) {
   const [uid, setUid] = React.useState('')
   /** The activity log opens at 10 rows; more are one click away. */
   const [limit, setLimit] = React.useState(10)
+  /**
+   * Which tasks this realm actually runs.
+   *
+   * The log is global, so an intl view legitimately contains no `checkin` rows —
+   * and without saying why, that reads as "my 加油站 rewards are missing". Naming
+   * the realm's own tasks turns an empty filter result into an answer.
+   */
+  const realmNote = str(p.realm) === 'cn'
+    ? '国内版任务：Buddy 加油站签到（每日积分）+ 成长活跃上报（点亮成长连登）。'
+    : '国际版任务：每日活跃对话（成长连登来源）。Buddy 加油站是国内版专属，国际版没有这个签到入口。'
 
   const history = useLoader(async () => {
     const query = { range, limit }
@@ -2588,7 +2945,7 @@ function ActivityPanel(props) {
 
   return h(Card, {
     title: '签到与活跃记录',
-    sub: `共 ${fmtInt(total)} 条`,
+    sub: `共 ${fmtInt(total)} 条 · ${realmNote}`,
     side: h('div', { className: 'wbx-row' },
       h('select', { className: 'wbx-select', value: range, onChange: event => setRange(event.target.value) },
         h('option', { value: '1d' }, '近 1 天'),
@@ -2713,6 +3070,9 @@ function AccountsModule(props) {
         if (statusFilter === 'banned' && a.accountBanned !== true) return false
         if (statusFilter === 'cooldown' && a.inCooldown !== true) return false
         if (statusFilter === 'expired' && a.tokenExpired !== true && a.needRelogin !== true) return false
+        // A revoked refresh token is its own state: the account still serves until
+        // the access token runs out, so it would never match `expired`.
+        if (statusFilter === 'nonrenewable' && a.nonRenewable !== true && a.refreshRevoked !== true) return false
       }
       if (needle) {
         const hay = [str(a.nickname), str(a.uid), str(a.note), str(a.group), str(a.lastError)].join(' ').toLowerCase()
@@ -2926,6 +3286,9 @@ function AccountsModule(props) {
     notice ? h(Notice, { tone: notice.tone, onClose: () => setNotice(null) }, notice.text) : null,
     accounts.error ? h(Notice, { tone: 'bad' }, accounts.error) : null,
 
+    // 模型倍率 is about the two exits, not one realm, so neither the realm switch nor
+    // the account filters above apply to it.
+    tab === 'models' ? h(ModelsModule, { pollSeconds: p.pollSeconds }) : h('div', { className: 'wbx-stack' },
     // realm switch
     h('div', { className: 'wbx-realm-switch' },
       ['intl', 'cn'].map(value => h('button', {
@@ -2951,6 +3314,7 @@ function AccountsModule(props) {
               h('option', { value: 'disabled' }, '已停用'),
               h('option', { value: 'cooldown' }, '冷却中'),
               h('option', { value: 'expired' }, '凭证过期'),
+              h('option', { value: 'nonrenewable' }, '不可续期'),
               h('option', { value: 'banned' }, '已封禁')),
             h('select', { className: 'wbx-select', value: groupFilter, onChange: event => setGroupFilter(event.target.value) },
               h('option', { value: '' }, '全部分组'),
@@ -2970,7 +3334,7 @@ function AccountsModule(props) {
           // row 1: create + acquire + refresh
           h('div', { className: 'wbx-action-rows' },
             h('div', { className: 'wbx-action-row' },
-              h(Btn, { mini: true, variant: 'primary', busy: busy === '添加', onClick: () => act('添加', '/accounts/login/start', {}) }, '添加'),
+              h(Btn, { mini: true, variant: 'primary', busy: busy === '添加', onClick: () => setEditing({ kind: 'add' }) }, '添加'),
               h(Btn, { mini: true, busy: busy === 'API Key', onClick: () => setEditing({ kind: 'apikey' }) }, '+ API Key'),
               h(Btn, { mini: true, busy: busy === 'bulk-checkin', onClick: () => bulk('checkin') }, 'Buddy 加油站签到'),
               h(Btn, { mini: true, busy: busy === 'bulk-daily-chat', onClick: () => bulk('daily-chat') }, '扫描桌面客户端'),
@@ -3116,23 +3480,37 @@ function AccountsModule(props) {
           ),
 
           // ---- 签到与活跃记录 ----
-          h('div', { id: 'wbx-activity-anchor' }, h(ActivityPanel, { accountOptions })),
-        ),
+          h('div', { id: 'wbx-activity-anchor' }, h(ActivityPanel, { accountOptions, realm })),
+        )),
 
     editing ? h('div', { className: 'wbx-modal-backdrop', onClick: () => setEditing(null) },
       h('div', { className: 'wbx-modal', onClick: event => event.stopPropagation() },
         h('h3', { className: 'wbx-modal-title' }, editingTitle(editing)),
-        h(EditForm, {
-          editing,
-          onClose: () => setEditing(null),
-          act,
-          busy,
-        }))) : null,
+        editing.kind === 'add'
+          // 添加账号 is a flow, not a form: start → user authorises in a browser →
+          // poll → the account lands in the pool. It needs its own component because
+          // it holds a poll timer, and a form that closed itself after "start" would
+          // leave the login half-finished with no way to see the result.
+          ? h(AddAccountDialog, {
+              realm,
+              proxySlots: slotRows,
+              onClose: () => setEditing(null),
+              onAdded: async () => {
+                await Promise.all([accounts.reload(), realmInfo.reload()])
+              },
+            })
+          : h(EditForm, {
+              editing,
+              onClose: () => setEditing(null),
+              act,
+              busy,
+            }))) : null,
   )
 }
 
 function editingTitle(editing) {
   const e = obj(editing)
+  if (e.kind === 'add') return '添加账号'
   if (e.kind === 'apikey') return '添加 API Key'
   if (e.kind === 'import') return '导入账号'
   if (e.kind === 'proxy') return '分配代理出口'
@@ -3294,6 +3672,733 @@ function EditForm(props) {
   )
 }
 
+
+
+
+
+
+// ---------------------------------------------------------------------------
+// 添加账号 — the OAuth login flow
+//
+// The gateway exposes the login as three calls, and the panel must drive all three
+// or the account never arrives:
+//
+//   POST /accounts/login/start   → { state, authUrl } — a URL the user opens
+//   GET  /accounts/login/poll?state=…  → { status: pending|ok|error|expired, … }
+//   POST /accounts/login/cancel  → abandon a state
+//
+// Before this existed the 添加 button called only `start` and showed its JSON as a
+// notice, so clicking it did nothing a user could act on: no link to open, no
+// polling, no confirmation. This dialog is the missing second and third steps.
+//
+// It polls at 2s while open (the gateway's own poll is a cheap GET), gives up with
+// an explanation rather than spinning forever, and always offers the auth URL as a
+// real link in case the browser blocked the automatic open.
+// ---------------------------------------------------------------------------
+const ADD_ACCOUNT_POLL_MS = 2000
+/** The gateway expires a login state after this long; stop polling before that. */
+const ADD_ACCOUNT_TIMEOUT_MS = 5 * 60 * 1000
+
+function AddAccountDialog(props) {
+  const p = props || {}
+  /** '' | 'starting' | 'waiting' | 'done' | 'failed' */
+  const [phase, setPhase] = React.useState('')
+  const [error, setError] = React.useState('')
+  const [session, setSession] = React.useState(null)
+  const [status, setStatus] = React.useState('')
+  const [pollCount, setPollCount] = React.useState(0)
+  const [realmChoice, setRealmChoice] = React.useState(str(p.realm) === 'intl' ? 'intl' : 'cn')
+  const [platform, setPlatform] = React.useState('CLI')
+  const [slot, setSlot] = React.useState('')
+  const timerRef = React.useRef(null)
+  const startedAtRef = React.useRef(0)
+
+  const slots = arr(p.proxySlots)
+  const waiting = phase === 'waiting'
+
+  function stopPolling() {
+    if (timerRef.current) {
+      clearTimeout(timerRef.current)
+      timerRef.current = null
+    }
+  }
+
+  // Always stop the timer when the dialog goes away — a poll that outlives its
+  // dialog would keep hitting the gateway from a component nobody can see.
+  React.useEffect(() => () => stopPolling(), [])
+
+  async function poll(state) {
+    try {
+      const result = await gwData('/accounts/login/poll', { query: { state } })
+      const payload = obj(result.payload)
+      const next = str(payload.status)
+      setStatus(str(payload.message) || next)
+      if (next === 'ok' || payload.ok === true) {
+        stopPolling()
+        setPhase('done')
+        if (typeof p.onAdded === 'function') await p.onAdded()
+        return
+      }
+      if (next === 'error' || next === 'expired' || next === 'unknown') {
+        stopPolling()
+        setPhase('failed')
+        setError(str(payload.message) || '登录未完成，请重新开始')
+        return
+      }
+      if (Date.now() - startedAtRef.current > ADD_ACCOUNT_TIMEOUT_MS) {
+        stopPolling()
+        setPhase('failed')
+        setError('等待超时（5 分钟）——请关闭后重新点「添加」，用新的链接再试。')
+        return
+      }
+      setPollCount(count => count + 1)
+      timerRef.current = setTimeout(() => { void poll(state) }, ADD_ACCOUNT_POLL_MS)
+    } catch (caught) {
+      // A transient poll failure must not kill the flow: the user may still be in
+      // the browser. Keep waiting and show the reason.
+      setStatus(`轮询出错，继续等待：${errText(caught)}`)
+      if (Date.now() - startedAtRef.current > ADD_ACCOUNT_TIMEOUT_MS) {
+        stopPolling()
+        setPhase('failed')
+        setError('等待超时（5 分钟）。')
+        return
+      }
+      timerRef.current = setTimeout(() => { void poll(state) }, ADD_ACCOUNT_POLL_MS * 2)
+    }
+  }
+
+  async function begin() {
+    stopPolling()
+    setPhase('starting')
+    setError('')
+    setStatus('')
+    setSession(null)
+    setPollCount(0)
+    try {
+      const body = { realm: realmChoice, platform }
+      if (slot) body.proxySlot = slot
+      const result = await gwAction('/accounts/login/start', body)
+      if (!result.ok) throw new Error(result.message)
+      const started = obj(result.payload)
+      if (!str(started.authUrl) || !str(started.state)) {
+        throw new Error('网关没有返回授权链接（authUrl/state）')
+      }
+      setSession(started)
+      setPhase('waiting')
+      startedAtRef.current = Date.now()
+      // Opening a tab is a convenience, not the mechanism: `window.open` is blocked
+      // in plenty of contexts, so the URL stays on screen as a link either way.
+      try { window.open(str(started.authUrl), '_blank', 'noopener') } catch { /* link remains */ }
+      timerRef.current = setTimeout(() => { void poll(str(started.state)) }, ADD_ACCOUNT_POLL_MS)
+    } catch (caught) {
+      setPhase('failed')
+      setError(errText(caught))
+    }
+  }
+
+  async function cancel() {
+    stopPolling()
+    const state = session && str(session.state)
+    if (state) {
+      // Best effort: a failed cancel is not worth blocking the dialog close on.
+      try { await gwAction('/accounts/login/cancel', { state }) } catch { /* ignore */ }
+    }
+    setPhase('')
+    setSession(null)
+    setStatus('')
+  }
+
+  const authUrl = session ? str(session.authUrl) : ''
+
+  return h('div', { className: 'wbx-stack' },
+    // ---- explanation ----
+    h('p', { className: 'wbx-muted' },
+      '用浏览器完成一次 WorkBuddy 登录，登录成功后账号会自动加入号池。整个过程不需要手动复制 token。'),
+
+    phase === 'done'
+      ? h(Notice, { tone: 'ok' }, '账号已添加，列表马上刷新。')
+      : null,
+    error ? h(Notice, { tone: 'bad' }, error) : null,
+
+    // ---- choices (only before starting) ----
+    !phase || phase === 'failed'
+      ? h('div', { className: 'wbx-update-grid' },
+          h(SelectField, {
+            label: '版本',
+            value: realmChoice,
+            options: [
+              { value: 'cn', label: '国内版' },
+              { value: 'intl', label: '国际版' },
+            ],
+            onChange: setRealmChoice,
+          }),
+          h(SelectField, {
+            label: '客户端标识',
+            value: platform,
+            options: [
+              { value: 'CLI', label: 'CLI（默认）' },
+              { value: 'workbuddy', label: 'WorkBuddy 桌面版' },
+              { value: 'vscode', label: 'VS Code 插件' },
+            ],
+            onChange: setPlatform,
+          }),
+          slots.length > 0
+            ? h(SelectField, {
+                label: '代理出口（可选）',
+                value: slot,
+                options: [{ value: '', label: '直连（不绑定）' }].concat(
+                  slots.map(row => {
+                    const item = obj(row)
+                    return { value: str(item.id), label: str(item.label) || str(item.id) }
+                  }),
+                ),
+                onChange: setSlot,
+              })
+            : null)
+      : null,
+
+    // ---- the link to open ----
+    authUrl
+      ? h('div', { className: 'wbx-stack' },
+          h('p', { className: 'wbx-field-label' }, '在浏览器打开这个地址并完成登录：'),
+          h('div', { className: 'wbx-row' },
+            h('a', {
+              className: 'wbx-update-link',
+              href: authUrl,
+              target: '_blank',
+              rel: 'noreferrer',
+            }, '打开授权页面 ↗'),
+            h(Btn, { mini: true, variant: 'quiet', onClick: () => { void copyText(authUrl) } }, '复制链接')),
+          h('p', { className: 'wbx-muted wbx-mono', style: { wordBreak: 'break-all' } }, authUrl))
+      : null,
+
+    // ---- live status ----
+    waiting
+      ? h('div', { className: 'wbx-row' },
+          h(Pill, { tone: 'warn' }, '等待授权'),
+          h('span', { className: 'wbx-muted' }, status || '已发起登录，等待浏览器完成…'),
+          pollCount > 0 ? h('span', { className: 'wbx-muted' }, `· 已检查 ${fmtInt(pollCount)} 次`) : null)
+      : null,
+
+    phase === 'done'
+      ? h('div', { className: 'wbx-row' },
+          h(Pill, { tone: 'ok' }, '已添加'),
+          h(Btn, { mini: true, variant: 'primary', onClick: p.onClose }, '完成'))
+      : h('div', { className: 'wbx-row' },
+          !waiting
+            ? h(Btn, {
+                mini: true,
+                variant: 'primary',
+                busy: phase === 'starting',
+                onClick: begin,
+              }, phase === 'failed' ? '重新开始' : '开始登录')
+            : null,
+          waiting ? h(Btn, { mini: true, variant: 'quiet', onClick: cancel }, '取消登录') : null,
+          waiting ? null : h(Btn, { mini: true, variant: 'quiet', onClick: p.onClose }, '关闭')),
+  )
+}
+
+/**
+ * Copy text to the clipboard.
+ *
+ * `navigator.clipboard` needs a secure context and permission, so the fallback is
+ * the old selection trick — the auth URL is long and hand-copying it is the one
+ * thing that would make this flow painful.
+ */
+async function copyText(text) {
+  const value = str(text)
+  if (!value) return
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(value)
+      return
+    }
+  } catch { /* fall through */ }
+  try {
+    const area = document.createElement('textarea')
+    area.value = value
+    area.style.position = 'fixed'
+    area.style.opacity = '0'
+    document.body.appendChild(area)
+    area.select()
+    document.execCommand('copy')
+    area.remove()
+  } catch { /* nothing else to try */ }
+}
+
+    // ===== src/client/05b-models.js =====
+// ---------------------------------------------------------------------------
+// 模型倍率 — what each exit charges, and what just changed
+//
+// The upstream moves multipliers whenever it likes, and the same model id can cost
+// different things on 国内版 and 国际版. Two questions follow, and this panel answers
+// both side by side instead of making the reader toggle between exits:
+//
+//   1. 现在多少钱  — every model's multiplier, per exit, with the two exits paired
+//                    by id so a discrepancy is one row rather than a memory test;
+//   2. 刚刚变了什么 — a refresh re-reads both exits, diffs against the last reading
+//                    (kept by the Host, so it survives a page reload) and lists
+//                    added / removed / re-priced models.
+//
+// It never writes a price. `/v1/models` is a read; the only mutating call is
+// `/catalog/refresh`, which asks the gateway to re-pull its own catalogue from
+// upstream — the same button the 网关 page already has.
+// ---------------------------------------------------------------------------
+
+/** Format a parsed multiplier the way the badge does, or '—'. */
+function multiplierText(value) {
+  if (value === null || value === undefined) return '—'
+  const number = num(value)
+  if (!Number.isFinite(number)) return '—'
+  return number === 0 ? '免费' : `${number.toFixed(2)}x`
+}
+
+/** How a comparison row should read at a glance. */
+function multiplierVerdict(row) {
+  const r = obj(row)
+  switch (str(r.verdict)) {
+    case 'differs': return { tone: 'warn', label: '两版不同' }
+    case 'cn-only': return { tone: 'idle', label: '仅国内版' }
+    case 'intl-only': return { tone: 'idle', label: '仅国际版' }
+    case 'unknown': return { tone: 'bad', label: '倍率未解析' }
+    default: return { tone: 'ok', label: '一致' }
+  }
+}
+
+/** The small "N 分钟前" line under a snapshot stamp. */
+function snapshotAge(fetchedAt) {
+  const stamp = str(fetchedAt)
+  if (!stamp) return '尚未读取'
+  return fmtIso(stamp)
+}
+
+function ModelsModule(props) {
+  const p = props || {}
+  const pollMs = Math.max(5, num(p.pollSeconds) || 15) * 1000
+  const [notice, setNotice] = React.useState(null)
+  const [busy, setBusy] = React.useState('')
+  const [filter, setFilter] = React.useState('')
+  const [onlyDiff, setOnlyDiff] = React.useState(false)
+
+  // GET reads the snapshot the Host already has (no network). The first mount does
+  // one POST so a fresh install is not blank; after that the page only re-reads
+  // when asked, because each POST may hit the gateway's 30s catalogue cooldown.
+  // Poll the Host snapshot. This is a *local* read (`GET /models`), so it costs the
+  // gateway nothing and never touches upstream; it exists so that when another tab,
+  // another person, or the Host's own background check re-reads the catalogue, this
+  // page picks the change up without the user pressing anything.
+  const state = useLoader(fetchModels, [], pollMs * 4)
+  const [readings, setReadings] = React.useState([])
+
+  const data = obj(state.data)
+  const cn = obj(data.cn)
+  const intl = obj(data.intl)
+  const compare = obj(data.compare)
+  const rows = arr(compare.rows)
+  const totals = obj(compare.totals)
+  const history = arr(data.changes)
+  const watcher = obj(data.watcher)
+  /** Raw upstream truth: real price after promotions, and the promotions themselves. */
+  const upstream = obj(data.upstream)
+  const upRealms = obj(upstream.realms)
+  const upIntl = obj(upRealms.intl)
+  const upCn = obj(upRealms.cn)
+  const promotions = arr(upstream.promotions)
+  const tierPairs = arr(upstream.pairs)
+
+  /**
+   * A lookup from model id → upstream truth row.
+   *
+   * `upstream.realms.<realm>.models` already carries both numbers (the gateway's
+   * published value and the upstream's real one) plus whether they disagree, so
+   * the table below can show the truth without re-deriving it.
+   */
+  const upstreamById = React.useMemo(() => {
+    const map = new Map()
+    for (const realm of ['intl', 'cn']) {
+      const block = obj(upRealms[realm])
+      for (const row of arr(block.models)) {
+        const item = obj(row)
+        if (!map.has(str(item.id))) map.set(str(item.id), { ...item, realm })
+      }
+    }
+    return map
+  }, [upRealms])
+
+  /** Running promotions for the intl exit, which is where the free windows are. */
+  const activePromotions = React.useMemo(
+    () => promotions.filter(item => obj(item).active === true),
+    [promotions],
+  )
+
+  const hasSnapshot = str(cn.fetchedAt) || str(intl.fetchedAt)
+
+  // The snapshot is empty on a fresh install, so seed it once with a real read.
+  // `POST` (not the gateway's refresh) is deliberate: it only reads the catalogue
+  // the gateway already has, so opening the tab never touches upstream.
+  React.useEffect(() => {
+    if (hasSnapshot || busy) return
+    void takeReading(false, true)
+  }, [hasSnapshot])
+
+  /**
+   * Read both exits.
+   *
+   * `refresh` also asks the gateway to re-pull from upstream. That call is rate
+   * limited (30s per exit), and the gateway answers ok:false with a reason when it
+   * declines — surfaced as a note, not an error, because the reading still
+   * succeeds either way.
+   */
+  async function takeReading(refresh, silent) {
+    setBusy(refresh ? 'refresh' : 'read')
+    if (!silent) setNotice(null)
+    try {
+      const payload = await readModels({ realm: 'both', refresh: refresh === true })
+      setReadings(arr(payload.readings))
+      await state.reload()
+      if (silent) return
+      const notes = []
+      for (const item of arr(payload.readings)) {
+        const reading = obj(item)
+        const name = reading.realm === 'intl' ? '国际版' : '国内版'
+        if (!reading.ok) {
+          notes.push(`${name}读取失败：${str(reading.error) || '未知错误'}`)
+          continue
+        }
+        if (reading.first === true) {
+          notes.push(`${name}首次读取 ${fmtInt(reading.count)} 个模型`)
+        } else {
+          const moved = num(reading.changed) + num(reading.added) + num(reading.removed)
+          notes.push(moved > 0
+            ? `${name}：变价 ${fmtInt(reading.changed)} · 新增 ${fmtInt(reading.added)} · 下线 ${fmtInt(reading.removed)}`
+            : `${name}：倍率无变化`)
+        }
+        if (str(reading.refreshNote)) notes.push(`${name} ${str(reading.refreshNote)}`)
+      }
+      setNotice({
+        tone: arr(result.payload.readings).every(item => obj(item).ok === true) ? 'ok' : 'warn',
+        text: notes.join('；') || '已读取',
+      })
+    } catch (error) {
+      if (!silent) setNotice({ tone: 'bad', text: `读取模型倍率失败：${errText(error)}` })
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const visibleRows = React.useMemo(() => {
+    const needle = filter.trim().toLowerCase()
+    return rows.filter(row => {
+      const item = obj(row)
+      if (onlyDiff && str(item.verdict) === 'same') return false
+      if (!needle) return true
+      return str(item.id).toLowerCase().includes(needle) || str(item.name).toLowerCase().includes(needle)
+    })
+  }, [rows, filter, onlyDiff])
+
+  const changedRows = React.useMemo(() => {
+    // Flatten the per-reading diffs: the panel wants "this refresh changed these",
+    // not a per-realm structure the reader has to reassemble.
+    const out = []
+    for (const item of readings) {
+      const reading = obj(item)
+      if (!reading.ok) continue
+      for (const row of arr(reading.changedDetail)) {
+        const detail = obj(row)
+        out.push({ realm: str(reading.realm), id: str(detail.id), from: detail.from, to: detail.to })
+      }
+    }
+    return out
+  }, [readings])
+
+  return h('div', { className: 'wbx-stack' },
+    notice ? h(Notice, { tone: notice.tone, onClose: () => setNotice(null) }, notice.text) : null,
+    state.error ? h(Notice, { tone: 'bad' }, state.error) : null,
+
+    // ---- 概览 ----
+    h(Card, {
+      title: '模型倍率',
+      sub: '国内版与国际版分开读取；上游调整后点「重新读取」即可拿到最新倍率',
+      side: h('div', { className: 'wbx-row' },
+        h(Chip, { tone: 'idle' }, `国内版 ${fmtInt(totals.cn)}`),
+        h(Chip, { tone: 'idle' }, `国际版 ${fmtInt(totals.intl)}`),
+        num(totals.differs) > 0 ? h(Chip, { tone: 'warn' }, `${fmtInt(totals.differs)} 个两版不同`) : null,
+        h(Btn, { mini: true, busy: busy === 'read', onClick: () => takeReading(false, false) }, '重新读取'),
+        h(Btn, { mini: true, variant: 'primary', busy: busy === 'refresh', onClick: () => takeReading(true, false) }, '向上游刷新')),
+    },
+      h('div', { className: 'wbx-update-grid' },
+        h(KV, { k: '国内版读取于', v: snapshotAge(cn.fetchedAt) }),
+        h(KV, { k: '国际版读取于', v: snapshotAge(intl.fetchedAt) }),
+        h(KV, { k: '两版差异', v: num(totals.differs) > 0 ? `${fmtInt(totals.differs)} 个模型倍率不同` : '无差异' }),
+        h(KV, { k: '单边模型', v: `${fmtInt(totals.only)} 个` }),
+        num(totals.unknown) > 0
+          ? h(KV, { k: '倍率未解析', v: h('span', { style: { color: 'var(--wbx-bad)' } }, `${fmtInt(totals.unknown)} 个（上游字段异常）`) })
+          : null,
+        h(KV, {
+          k: '后台巡检',
+          // The watcher re-reads only the gateway's cached catalogue, so this says
+          // what it is and is not allowed to touch.
+          v: watcher.enabled === true
+            ? `每 ${fmtInt(watcher.intervalMinutes)} 分钟（只读网关缓存）`
+            : '已关闭',
+        }),
+        watcher.enabled === true && str(watcher.nextRunAt)
+          ? h(KV, { k: '下次巡检', v: fmtIso(watcher.nextRunAt) })
+          : null,
+        watcher.lastError
+          ? h(KV, { k: '巡检上次错误', v: h('span', { style: { color: 'var(--wbx-bad)' } }, str(watcher.lastError)) })
+          : null),
+      h('p', { className: 'wbx-muted' },
+        '「重新读取」只读网关已有的目录（不发上游请求）；「向上游刷新」会让网关重新拉一次上游目录，'
+        + '同一版本 30 秒内只能拉一次，被限流时网关会说明还有多久可再试。'),
+    ),
+
+    // ---- 本次刷新改了什么 ----
+    changedRows.length > 0
+      ? h(Card, {
+          title: '本次刷新检出的变价',
+          sub: '与上一次读取相比',
+          side: h(Btn, { mini: true, variant: 'quiet', onClick: () => { setReadings([]) } }, '清除'),
+        },
+        h('div', { className: 'wbx-table-wrap' },
+          h('table', { className: 'wbx-table' },
+            h('thead', null, h('tr', null,
+              h('th', null, '版本'), h('th', null, '模型'), h('th', { className: 'wbx-num' }, '原倍率'),
+              h('th', { className: 'wbx-num' }, '现倍率'), h('th', null, '方向'))),
+            h('tbody', null, changedRows.map((row, index) => {
+              const before = num(row.from)
+              const after = num(row.to)
+              const up = Number.isFinite(before) && Number.isFinite(after) ? after > before : null
+              return h('tr', { key: `${row.realm}-${row.id}-${index}` },
+                h('td', null, row.realm === 'intl' ? '国际版' : '国内版'),
+                h('td', { className: 'wbx-mono' }, row.id),
+                h('td', { className: 'wbx-num' }, multiplierText(row.from)),
+                h('td', { className: 'wbx-num' }, multiplierText(row.to)),
+                h('td', null, up === null
+                  ? h(Chip, { tone: 'idle' }, '无法比较')
+                  : h(Chip, { tone: up ? 'bad' : 'ok' }, up ? '涨价' : '降价')))
+            })))),
+      )
+      : null,
+
+    // ---- 正在进行的优惠活动 ----
+    //
+    // The upstream expresses a time-limited price cut as a `modelPromotions`
+    // entry with a date window, and the gateway does not parse that field at all.
+    // Showing it here is the only way the window (and its deadline) is visible.
+    activePromotions.length > 0
+      ? h(Card, {
+          title: '正在进行的优惠活动',
+          sub: '来自上游 /v3/config 的 modelPromotions；网关自身不解析这个字段',
+          side: h(Chip, { tone: 'ok' }, `${fmtInt(activePromotions.length)} 个进行中`),
+        },
+        h('div', { className: 'wbx-table-wrap' },
+          h('table', { className: 'wbx-table' },
+            h('thead', null, h('tr', null,
+              h('th', null, '活动'), h('th', null, '版本'), h('th', null, '适用模型'),
+              h('th', { className: 'wbx-num' }, '折后价'), h('th', null, '截止'))),
+            h('tbody', null, activePromotions.map((row, index) => {
+              const item = obj(row)
+              const factor = item.factor === null || item.factor === undefined ? null : num(item.factor)
+              return h('tr', { key: `${str(item.realm)}-${str(item.id)}-${index}` },
+                h('td', null,
+                  h(Chip, { tone: 'ok' }, str(item.label) || '优惠'),
+                  str(item.hoverText) ? h('div', { className: 'wbx-muted' }, str(item.hoverText)) : null),
+                h('td', null, str(item.realm) === 'intl' ? '国际版' : '国内版'),
+                h('td', { className: 'wbx-mono' }, arr(item.modelIds).map(str).join('、')),
+                h('td', { className: 'wbx-num' },
+                  factor === 0 ? h('b', null, '免费') : multiplierText(factor)),
+                h('td', { className: 'wbx-mono' },
+                  str(item.validUntil) ? fmtIso(item.validUntil) : '长期'))
+            })))),
+      )
+      : null,
+
+    // ---- 免费优先路由 ----
+    //
+    // The gateway's automatic order puts DeepSeek Flash first, and its own alias
+    // sends Flash to the paid `-sg` build — so the free candidates behind it are
+    // never reached. This block shows the corrected order (free first, paid only
+    // as fallback) and can write it to the gateway's explicit candidate list.
+    h(RoutingCard, { onNotice: setNotice }),
+
+    // ---- 双版对照 ----
+    h(Card, {
+      title: '双版倍率对照',
+      sub: '「上游价」按上游活动折算后的真实价格；与「网关价」不同时标红',
+      side: h('div', { className: 'wbx-row' },
+        h(Field, {
+          className: 'wbx-input--mini',
+          value: filter,
+          placeholder: '筛选模型',
+          onChange: value => setFilter(value),
+        }),
+        h(SwitchLine, { checked: onlyDiff, onChange: setOnlyDiff }, '只看差异')),
+    },
+      !hasSnapshot
+        ? (busy ? h(Skeleton, { rows: 5 }) : h(Empty, null, '还没有读取过模型倍率；点「向上游刷新」拉一次。'))
+        : visibleRows.length === 0
+          ? h(Empty, null, onlyDiff ? '两个版本的倍率完全一致' : '没有符合筛选的模型')
+          : h('div', { className: 'wbx-table-wrap' },
+              h('table', { className: 'wbx-table' },
+                h('thead', null, h('tr', null,
+                  h('th', null, '模型 ID'),
+                  h('th', null, '名称'),
+                  h('th', { className: 'wbx-num' }, '国内版'),
+                  h('th', { className: 'wbx-num' }, '国际版'),
+                  h('th', { className: 'wbx-num' }, '上游价'),
+                  h('th', null, '对照'))),
+                h('tbody', null, visibleRows.map(row => {
+                  const item = obj(row)
+                  const verdict = multiplierVerdict(item)
+                  const truth = upstreamById.get(str(item.id)) || {}
+                  // The published cell shows what the gateway says; the upstream cell
+                  // shows what is actually charged. A mismatch is the whole reason
+                  // this column exists, so it is called out rather than averaged.
+                  const realValue = truth.value
+                  const mismatch = truth.mismatch === true
+                  return h('tr', { key: str(item.id) },
+                    h('td', { className: 'wbx-mono', title: str(item.id) }, str(item.id)),
+                    h('td', { title: str(item.name) }, str(item.name) || '—'),
+                    h('td', { className: 'wbx-num' },
+                      str(item.cnCredits)
+                        ? h('span', { title: `上游原文 ${str(item.cnCredits)}` }, multiplierText(item.cn))
+                        : h('span', { className: 'wbx-muted' }, '未上架')),
+                    h('td', { className: 'wbx-num' },
+                      str(item.intlCredits)
+                        ? h('span', { title: `上游原文 ${str(item.intlCredits)}` }, multiplierText(item.intl))
+                        : h('span', { className: 'wbx-muted' }, '未上架')),
+                    h('td', { className: 'wbx-num' },
+                      truth.value === undefined || truth.value === null
+                        ? h('span', { className: 'wbx-muted' }, '—')
+                        : mismatch
+                          ? h('b', { style: { color: 'var(--wbx-bad)' }, title: '网关显示与上游真实报价不一致' },
+                              `${multiplierText(realValue)} ≠`)
+                          : h('span', null, multiplierText(realValue)),
+                      str(truth.promotionLabel)
+                        ? h('span', { className: 'wbx-mini-chip', 'data-tone': 'ok' }, str(truth.promotionLabel))
+                        : null),
+                    h('td', null, h(Chip, { tone: verdict.tone }, verdict.label)))
+                })))),
+    ),
+
+    // ---- 变价历史（Host 保留的最近若干次） ----
+    history.length > 0
+      ? h(Card, { title: '变价历史', sub: `最近 ${fmtInt(history.length)} 次有变化的读取` },
+          h('div', { className: 'wbx-table-wrap' },
+            h('table', { className: 'wbx-table' },
+              h('thead', null, h('tr', null,
+                h('th', null, '时间'), h('th', null, '版本'),
+                h('th', { className: 'wbx-num' }, '变价'), h('th', { className: 'wbx-num' }, '新增'),
+                h('th', { className: 'wbx-num' }, '下线'), h('th', null, '明细'))),
+              h('tbody', null, history.map((row, index) => {
+                const item = obj(row)
+                const detail = arr(item.detail)
+                return h('tr', { key: index },
+                  h('td', { className: 'wbx-mono' }, fmtIso(item.at)),
+                  h('td', null, str(item.realm) === 'intl' ? '国际版' : '国内版'),
+                  h('td', { className: 'wbx-num' }, fmtInt(item.changed)),
+                  h('td', { className: 'wbx-num' }, fmtInt(item.added)),
+                  h('td', { className: 'wbx-num' }, fmtInt(item.removed)),
+                  h('td', { className: 'wbx-muted', title: detail.map(d => `${str(obj(d).id)} ${multiplierText(obj(d).from)}→${multiplierText(obj(d).to)}`).join('\n') },
+                    detail.length > 0
+                      ? detail.slice(0, 3).map(d => `${str(obj(d).id)} ${multiplierText(obj(d).from)}→${multiplierText(obj(d).to)}`).join('；')
+                      : '—'))
+              })))),
+        )
+      : null,
+  )
+}
+/**
+ * 免费优先路由 — put free models first, keep paid only as a fallback.
+ *
+ * The gateway's automatic daily-activity order is "preferred model, then free
+ * models". On the intl exit the preferred model is DeepSeek Flash, and the
+ * gateway's own `INTL_MODEL_ALIASES` rewrites that request to the PAID `-sg`
+ * build — so the first candidate always costs credits and the free ones behind
+ * it never run. This card shows the corrected order and writes it to
+ * `daily_chat_models`, which the gateway then uses verbatim.
+ */
+function RoutingCard(props) {
+  const p = props || {}
+  const [plan, setPlan] = React.useState(null)
+  const [busy, setBusy] = React.useState('')
+  const [realm, setRealm] = React.useState('intl')
+
+  React.useEffect(() => { void load() }, [realm])
+
+  async function load() {
+    try {
+      const data = await fetchModelRouting()
+      setPlan(obj(obj(data).plan)[realm] || null)
+    } catch {
+      setPlan(null)
+    }
+  }
+
+  async function apply(order) {
+    setBusy('apply')
+    try {
+      const result = await applyModelRouting(order, realm)
+      if (typeof p.onNotice === 'function') {
+        p.onNotice({ tone: 'ok', text: str(result.message) || '已应用' })
+      }
+      await load()
+    } catch (error) {
+      if (typeof p.onNotice === 'function') p.onNotice({ tone: 'bad', text: `应用失败：${errText(error)}` })
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const order = arr(plan && plan.order)
+  const free = arr(plan && plan.free)
+  const paid = arr(plan && plan.paid)
+  const demoted = plan && plan.leadDemoted === true
+
+  return h(Card, {
+    title: '免费优先路由',
+    sub: '每日活跃按「先免费、无免费可用才用付费」的顺序尝试',
+    side: h('div', { className: 'wbx-row' },
+      h(SelectField, {
+        label: '',
+        value: realm,
+        options: [
+          { value: 'intl', label: '国际版' },
+          { value: 'cn', label: '国内版' },
+        ],
+        onChange: setRealm,
+      }),
+      h(Btn, { mini: true, busy: busy === 'apply', onClick: () => apply(order) }, '按此顺序应用'),
+      h(Btn, { mini: true, variant: 'quiet', busy: busy === 'apply', onClick: () => apply([]) }, '恢复自动')),
+  },
+    demoted
+      ? h(Notice, { tone: 'warn' },
+          `网关自动顺序首位「${str(arr(plan && plan.automatic)[0])}」是付费模型`
+          + '（其出站别名指向收费通道），已排到免费模型之后。')
+      : null,
+    !plan
+      ? h(Empty, null, '还没读到上游报价；先在上面点「向上游刷新」。')
+      : h('div', { className: 'wbx-stack' },
+          h('p', { className: 'wbx-field-label' }, '应用后的尝试顺序：'),
+          h('div', { className: 'wbx-row' },
+            order.length === 0
+              ? h('span', { className: 'wbx-muted' }, '（无候选）')
+              : order.map((id, index) => h(Chip, {
+                  key: `${id}-${index}`,
+                  tone: index < free.length ? 'ok' : 'warn',
+                }, `${index + 1}. ${id}`))),
+          h('p', { className: 'wbx-muted' },
+            `免费 ${fmtInt(free.length)} 个、付费 ${fmtInt(paid.length)} 个；`
+            + (paid.length > 0
+                ? '只有全部免费候选失败时才会用到付费模型。'
+                : '当前没有付费回退项。')),
+          arr(plan && plan.stored).length > 0
+            ? h('p', { className: 'wbx-muted' }, `网关当前固定顺序：${arr(plan && plan.stored).join(' → ')}`)
+            : h('p', { className: 'wbx-muted' }, '网关当前为自动模式（未固定候选列表）。')),
+  )
+}
+
     // ===== src/client/06-automation.js =====
 // ---------------------------------------------------------------------------
 // 自动化
@@ -3382,10 +4487,43 @@ function welfareTotal(rows, realm) {
     .reduce((sum, row) => sum + num(row.size), 0)
 }
 
+/**
+ * How many more days the growth streak needs for its next tier, or null.
+ *
+ * `summary` carries `tiers` (7d/14d/28d) but not the upstream
+ * `next_tier_remaining`; deriving it from the tier list keeps the tile honest
+ * without guessing at the gateway's internal field names.
+ */
+function firstTierRemaining(summary, days) {
+  if (days === null || days === undefined) return null
+  const tiers = arr(obj(summary).tiers)
+    .map(row => num(obj(row).days))
+    .filter(value => Number.isFinite(value) && value > 0)
+    .sort((a, b) => a - b)
+  const next = tiers.find(value => value > days)
+  return next === undefined ? null : next - days
+}
+
+/**
+ * The label of the next unredeemed tier ("7d" / "14d" / "28d"), or '首档'.
+ *
+ * Tiers come from `summary.tiers` as `{tier, days, ...}`; sorting by `days` and
+ * taking the first one above the current streak gives the tier the sub-line is
+ * counting towards, so it names the real tier instead of a hard-coded guess.
+ */
+function firstTierLabel(summary, days) {
+  if (days === null || days === undefined) return '首档'
+  const next = arr(obj(summary).tiers)
+    .map(row => ({ label: str(obj(row).tier), days: num(obj(row).days) }))
+    .filter(item => Number.isFinite(item.days) && item.days > days)
+    .sort((a, b) => a.days - b.days)[0]
+  return next && next.label ? `${next.label}` : '首档'
+}
+
 /** A big labelled tile, used across all sections. */
 function AutoTile(props) {
   const p = props || {}
-  return h('div', { className: 'wbx-auto-tile', 'data-tone': p.tone || undefined },
+  return h('div', { className: 'wbx-auto-tile', 'data-tone': p.tone || undefined, title: p.title || undefined },
     h('p', { className: 'wbx-auto-tile-k' }, p.label || ''),
     h('div', { className: 'wbx-auto-tile-v', 'data-tone': p.tone || undefined }, p.value),
     p.sub ? h('p', { className: 'wbx-auto-tile-s' }, p.sub) : null)
@@ -3434,7 +4572,10 @@ function catTravelState(travel) {
     } else {
       parts.push('预计稍后归来')
     }
-    if (str(t.location)) parts.push(`目的地 ${str(t.location)}`)
+    // `location` is an object ({id, code, name, duration_hours}) on the current
+    // gateway, not a string — `str(object)` stringifies it to "[object Object]".
+    const place = str(obj(t.location).name) || str(t.location)
+    if (place && place !== '[object Object]') parts.push(`目的地 ${place}`)
     return { label: '旅行中', tone: 'accent', detail: parts.join(' · '), buttonHint: '查看到达并结算' }
   }
   if (t.daily_limit_reached === true) {
@@ -3519,7 +4660,6 @@ function AutomationModule(props) {
   const accounts = useLoader(async () => (await gwData('/accounts', { query: { realm: 'all' } })).payload, [], pollMs * 3)
   const grants = useLoader(async () => (await gwData('/accounts/credits/grants')).payload, [], pollMs * 10)
   const settings = useLoader(async () => (await gwData('/settings')).payload, [], pollMs * 10)
-  const updates = useLoader(async () => (await gwData('/updates')).payload, [], pollMs * 12)
 
   const schedulerData = obj(scheduler.data)
   const dailyChat = obj(schedulerData.daily_chat)
@@ -3559,6 +4699,92 @@ function AutomationModule(props) {
   const unforgeableCount = taskRows
     .filter(row => obj(row).unforgeable === true && str(obj(row).status) !== 'claimed')
     .length
+
+  // --- 连续登录天数：两套不同的口径，必须分开显示 -----------------------------
+  //
+  // These are two independent programs, and conflating them is how this number went
+  // wrong in both directions:
+  //
+  //   成长计划连登  `/tasks.summary.streak_days` — the growth system's own streak. It
+  //                is what the 7d/14d/28d 连登档位 is redeemed against, so the tier
+  //                status and this number must come from the same snapshot. 0 really
+  //                does mean "no growth streak"; it is not a failure placeholder
+  //                (verified: the gateway logs no `growth/streak query failed`, and
+  //                the per-account energy in the same payload differs — 0/8/3/8 — so
+  //                the growth endpoints answered).
+  //   加油站签到连签 `credits.checkin.streak_days` on `GET /accounts` — the Buddy
+  //                加油站 sign-in streak, a different reward program. It is the
+  //                number a user recognises from "连续 43 天", and it never belongs in
+  //                the 连登档位 tile.
+  //
+  // So both are shown, each labelled for what it measures. Neither is ever hidden: an
+  // account without a check-in snapshot yields null and simply drops out of the
+  // per-account breakdown.
+  const checkinStreakRows = allAccounts
+    // This card is 国内版每日福利 — the growth rewards are CN-only, and an intl account
+    // that happens to carry a streak must not inflate the number shown here.
+    .filter(row => str(obj(row).realm) === 'cn')
+    .map(row => {
+      const account = obj(row)
+      const checkin = obj(obj(account.credits).checkin)
+      const days = Number(checkin.streak_days)
+      return {
+        uid: str(account.uid),
+        name: str(account.nickname) || shortId(account.uid) || '账号',
+        days: Number.isFinite(days) && days >= 0 ? days : null,
+      }
+    })
+    .filter(item => item.days !== null)
+    .sort((a, b) => b.days - a.days)
+
+  /** The account the task scope points at, when it is a single account. */
+  const scoped = taskAccount !== 'all'
+  const checkinScope = scoped
+    ? checkinStreakRows.find(item => item.uid === taskAccount) || null
+    : null
+  const checkinMax = checkinStreakRows.length > 0 ? checkinStreakRows[0].days : null
+  const checkinStreakValue = scoped
+    // A scoped account with no snapshot must read as unknown — falling back to the
+    // pool maximum here would attribute another account's streak to this one.
+    ? (checkinScope ? `${fmtInt(checkinScope.days)} 天` : '—')
+    : (checkinMax === null ? '—' : `最长 ${fmtInt(checkinMax)} 天`)
+  const checkinStreakSub = scoped
+    ? (checkinScope ? '该账号的 Buddy 加油站签到连签' : '该账号还没有签到快照（刷新积分后出现）')
+    : (checkinStreakRows.length > 0
+        ? `账号间：${checkinStreakRows.map(item => fmtInt(item.days)).join(' / ')}`
+        : '账号还没有签到快照（刷新积分后出现）')
+  const checkinStreakTitle = checkinStreakRows.length > 0
+    ? checkinStreakRows.map(item => `${item.name}: ${fmtInt(item.days)} 天`).join('\n')
+    : undefined
+
+  /**
+   * 成长计划连登 — the growth system's own streak, from `/tasks.summary`.
+   *
+   * It resets with the calendar month (the upstream payload carries
+   * `month_total_days` and `remaining_days`, and on 2026-12-01 it read
+   * `days: 1, month_total_days: 1` while the 热度图 still held 24 straight days of
+   * activity). So a small number here is expected on the 1st of a month — it is not
+   * lost data, and the tile says so instead of leaving the user to guess.
+   *
+   * A 23-day streak the user remembers is the OTHER program:
+   * `加油站签到连签` (credits.checkin.streak_days), shown beside it.
+   */
+  const growthStreak = summary.streak_days === undefined || summary.streak_days === null
+    ? null
+    : num(summary.streak_days)
+  const growthTierRemaining = firstTierRemaining(summary, growthStreak)
+  const nextTierLabel = firstTierLabel(summary, growthStreak)
+  const monthStart = new Date()
+  const isEarlyMonth = monthStart.getDate() <= 3
+  const growthStreakSub = growthStreak === null
+    ? '网关未报告'
+    : (growthTierRemaining !== null && growthTierRemaining > 0
+        ? `再连登 ${fmtInt(growthTierRemaining)} 天解锁 ${nextTierLabel} 连登奖励`
+        : '已解锁连登档位，可在「连登管家与抽奖」兑换')
+  /** Only shown in the first days of a month, where a reset is the likely reading. */
+  const growthStreakTitle = isEarlyMonth
+    ? '成长计划连登按自然月重新计数：每月 1 日起从 0 开始，上月的天数不会延续到这里。\n跨月不清零的连续签到天数见旁边的「加油站签到连签」。'
+    : 'WorkBuddy 成长计划连续登录活跃天数；达到 7/14/28 天可兑换连登奖励。'
 
   const accountScope = taskAccount === 'all' ? {} : { uid: taskAccount }
   const reloadAll = [tasks.reload, scheduler.reload, accounts.reload, grants.reload]
@@ -3828,9 +5054,23 @@ function AutomationModule(props) {
             : (str(grants.data && grants.data.fetched_iso) ? `快照于 ${str(grants.data.fetched_iso)}` : null),
         }),
         h(AutoTile, {
-          label: '当前连续登录天数',
-          value: summary.streak_days !== undefined ? `${fmtInt(summary.streak_days)} 天` : '—',
-          sub: 'WorkBuddy 成长计划',
+          label: '成长计划连登天数',
+          tone: growthStreak !== null && growthStreak > 0 ? 'accent' : undefined,
+          // The growth system's own streak: the number the 连登档位 below is redeemed
+          // against. It resets with the calendar month, so a small value on the 1st
+          // is normal — the title explains that rather than leaving it unexplained.
+          value: growthStreak === null ? '—' : `${fmtInt(growthStreak)} 天`,
+          sub: growthStreakSub,
+          title: growthStreakTitle,
+        }),
+        h(AutoTile, {
+          label: '加油站签到连签',
+          tone: checkinMax === null ? undefined : 'accent',
+          value: checkinStreakValue,
+          sub: checkinStreakSub,
+          // The full per-account list is one hover away: "最长 53 天" alone would
+          // hide the account that is about to lose its streak.
+          title: checkinStreakTitle,
         }),
         h(AutoTile, {
           label: '补签卡余额',
@@ -3854,6 +5094,9 @@ function AutomationModule(props) {
         }),
         h(AutoTile, {
           label: '连登档位',
+          // Statuses come straight from the same growth snapshot as 成长计划连登天数
+          // above, so "locked" is a fact about that program rather than a rendering
+          // fallback.
           value: arr(summary.tiers).length > 0
             ? arr(summary.tiers).map(row => {
                 const item = obj(row)
@@ -3968,38 +5211,20 @@ function AutomationModule(props) {
     ),
 
     // ================= 版本与更新 =================
+    // One pointer, not a second version card. This page used to read the gateway's
+    // own `/updates`, which on an older portable build answers `HTTP 404` for a
+    // repository that no longer exists — showing that answer here would contradict
+    // the 更新 page, which asks GitHub directly and knows better. The 更新 tab owns
+    // version state; this card only says where to look.
     h(Card, { title: '版本与更新' },
-      updates.error ? h(Notice, { tone: 'bad' }, updates.error) : null,
-      updates.data
-        ? h('div', null,
-            h(KV, { k: '当前版本', v: str(updates.data.current_version) || '—' }),
-            h(KV, { k: '最新版本', v: str(updates.data.latest_version) || '—' }),
-            h(KV, {
-              k: '可更新',
-              v: updates.data.update_available
-                ? h(Pill, { tone: 'warn' }, '有新版本')
-                : h(Pill, { tone: 'ok' }, '已是最新'),
-            }),
-            h(KV, { k: '上次检查', v: str(updates.data.last_success) || str(updates.data.last_attempt) || '—' }),
-            str(updates.data.last_error)
-              ? h(KV, { k: '上次错误', v: h('span', { style: { color: 'var(--wbx-bad)' } }, str(updates.data.last_error)) })
-              : null,
-            h('div', { className: 'wbx-row' },
-              h(Btn, {
-                mini: true,
-                busy: busy === '检查更新',
-                onClick: () => act('检查更新', '/updates/check', {}, [updates.reload]),
-              }, '立即检查'),
-              str(updates.data.release_url)
-                ? h('a', {
-                    className: 'wbx-btn wbx-btn--quiet wbx-btn--mini',
-                    href: str(updates.data.release_url),
-                    target: '_blank',
-                    rel: 'noreferrer',
-                  }, '发布页 ↗')
-                : null))
-        : (updates.loading ? h(Skeleton, { rows: 3 }) : h(Empty, null, '网关未报告版本信息')),
-    ),
+      h('p', { className: 'wbx-muted' },
+        '网关版本、发布说明、检查 / 安装 / 回退与数据备份都在「更新」页统一处理。'),
+      h('div', { className: 'wbx-row' },
+        h(Btn, {
+          mini: true,
+          variant: 'quiet',
+          onClick: () => p.onOpenTab && p.onOpenTab('update'),
+        }, '打开「更新」页'))),
   )
 }
 
@@ -4062,6 +5287,58 @@ function hourlyBuckets(rows) {
   return { buckets, counts, labels }
 }
 
+/**
+ * One percentile row of `/usage/perf`, as label/value pairs.
+ *
+ * The gateway computes this server-side from the tail of its usage log, so the
+ * numbers cover more rows than a single page of `/usage/recent` and are the same
+ * ones its own dashboard shows. Every field is optional: a build that predates
+ * the route answers 404 and the whole card is simply not rendered.
+ */
+function perfRows(perf) {
+  const data = obj(perf)
+  const rows = []
+  const push = (label, block, unit, note) => {
+    const item = obj(block)
+    if (num(item.samples) === 0 && num(item.avg) === 0) return
+    rows.push({
+      label,
+      unit: unit || '',
+      note: note || '',
+      p50: num(item.p50),
+      p90: num(item.p90),
+      p99: num(item.p99),
+      max: num(item.max),
+      avg: num(item.avg),
+    })
+  }
+  push('首字延迟 TTFT', data.ttft_ms, 'ms')
+  push('生成耗时', data.generation_ms, 'ms')
+  push('总耗时', data.wall_ms, 'ms')
+  push('输出速度', data.tokens_per_sec, 'tok/s')
+  if (obj(data.cache_hit_pct).samples !== undefined) push('缓存命中', data.cache_hit_pct, '%')
+  return {
+    rows,
+    sampled: num(data.sampled),
+    sampleFrom: num(data.sample_from),
+    sampleCapped: data.sample_capped === true,
+    successRate: data.success_rate_pct === null || data.success_rate_pct === undefined
+      ? null
+      : num(data.success_rate_pct),
+    success: num(data.success),
+    errors: num(data.errors),
+  }
+}
+
+/** One latency/count value with the unit the gateway reported for it. */
+function fmtMetric(value, unit) {
+  const n = num(value)
+  if (!Number.isFinite(n) || n === 0) return '—'
+  if (unit === '%') return fmtPct(n)
+  if (unit === 'tok/s') return n.toLocaleString(LOCALE, { maximumFractionDigits: 1 })
+  return `${Math.round(n).toLocaleString(LOCALE)} ${unit}`.trim()
+}
+
 function UsageModule(props) {
   const p = props || {}
   const pollMs = Math.max(5, num(p.pollSeconds) || 15) * 1000
@@ -4090,6 +5367,19 @@ function UsageModule(props) {
   }, [realmScope, limit, page, outcome, account, model, keyFilter], 0)
   const byAccount = useLoader(async () => (await gwData('/usage/by-account')).payload, [], pollMs * 4)
   const remaining = useLoader(async () => (await gwData('/usage/remaining')).payload, [], pollMs * 4)
+  // Both of these are newer gateway routes. They are loaded through a probe that
+  // answers `null` on 404 so a v2.1.x gateway simply renders fewer cards instead
+  // of showing a permanent red "读取失败" banner for a feature it never had.
+  const perf = useLoader(async () => {
+    const result = await gwData('/usage/perf', { query: { sample: 2000 } })
+    if (!result.ok) return null
+    return obj(result.payload)
+  }, [], pollMs * 6)
+  const creditTrend = useLoader(async () => {
+    const result = await gwData('/usage/model-credit-trend', { query: { days: 14 } })
+    if (!result.ok) return null
+    return obj(result.payload)
+  }, [], pollMs * 10)
 
   // A realm switch invalidates every filter chosen against the previous one.
   React.useEffect(() => {
@@ -4148,6 +5438,37 @@ function UsageModule(props) {
   }, [sampleRows])
 
   const serverByAccount = arr(byAccount.data && (byAccount.data.accounts || byAccount.data))
+
+  // ---- 性能分位（/usage/perf，v2.2+） --------------------------------------
+  const perfData = perf.data ? perfRows(perf.data) : null
+  // ---- 积分换算趋势（/usage/model-credit-trend，v2.3.0） -------------------
+  const trendDates = arr(obj(creditTrend.data).dates)
+  const trendModels = arr(obj(creditTrend.data).models)
+  const trendTop = React.useMemo(() => {
+    // The gateway orders models by total tokens already; five keep the card
+    // readable while still covering the models that actually ran.
+    return trendModels.slice(0, 5).map(row => {
+      const item = obj(row)
+      const points = arr(item.points)
+      const byDate = new Map()
+      for (const point of points) {
+        const entry = obj(point)
+        if (str(entry.date)) byDate.set(str(entry.date), entry)
+      }
+      const values = trendDates.map(date => {
+        const entry = byDate.get(str(date))
+        return entry ? num(entry.credits_per_100m_tokens) : 0
+      })
+      return {
+        model: str(item.model),
+        values,
+        totalTokens: points.reduce((sum, point) => sum + num(obj(point).tokens), 0),
+        totalCredits: points.reduce((sum, point) => sum + num(obj(point).credits), 0),
+        samples: points.reduce((sum, point) => sum + num(obj(point).samples), 0),
+      }
+    })
+  }, [trendModels, trendDates])
+  const trendLabels = trendDates.map(date => str(date).slice(5))
 
   return h('div', { className: 'wbx-stack' },
     sample.error ? h(Notice, { tone: 'bad' }, `用量读取失败：${sample.error}`) : null,
@@ -4252,9 +5573,19 @@ function UsageModule(props) {
                 h('th', { className: 'wbx-num' }, '耗时'), h('th', null, '结果'))),
               h('tbody', null, pageRows.map((row, index) => {
                 const item = obj(row)
+                const fallback = fallbackNote(item)
                 return h('tr', { key: `${str(item.at)}-${index}` },
                   h('td', { className: 'wbx-mono', title: fmtTime(item.at) }, fmtTime(item.at)),
-                  h('td', { title: str(item.model) }, str(item.model) || '—'),
+                  h('td', { title: str(item.model) },
+                    str(item.model) || '—',
+                    fallback
+                      ? h('span', {
+                          className: 'wbx-mini-chip',
+                          'data-tone': 'warn',
+                          title: `原请求模型 ${fallback.from}，本次由 ${fallback.to} 服务`,
+                          style: { marginLeft: '5px' },
+                        }, '降级')
+                      : null),
                   h('td', { title: str(item.account) }, str(item.account) || '—'),
                   h('td', { title: str(item.key_name) || str(item.key) }, str(item.key_name) || str(item.key) || '—'),
                   h('td', { className: 'wbx-num' }, `${fmtCompact(item.prompt_tokens)} / ${fmtCompact(item.completion_tokens)}`),
@@ -4269,6 +5600,73 @@ function UsageModule(props) {
         h(Btn, { mini: true, disabled: page >= totalPages, onClick: () => setPage(page + 1) }, '下一页'),
       ),
     ),
+
+    // ================= 性能分位（网关侧计算，覆盖比一页明细更多的行） =====
+    perfData && perfData.rows.length > 0
+      ? h(Card, {
+          title: '性能分位',
+          sub: `网关侧统计 · 采样 ${fmtInt(perfData.sampled)} 行${perfData.sampleCapped ? '（只覆盖最新的这些请求）' : ''}`,
+          side: h('div', { className: 'wbx-row' },
+            perfData.successRate !== null
+              ? h(Chip, { tone: perfData.successRate >= 99 ? 'ok' : 'warn' }, `成功率 ${fmtPct(perfData.successRate)}`)
+              : null,
+            h(Btn, { mini: true, busy: perf.loading, onClick: () => perf.reload() }, '刷新')),
+        },
+          h('div', { className: 'wbx-table-wrap' },
+            h('table', { className: 'wbx-table' },
+              h('thead', null, h('tr', null,
+                h('th', null, '指标'), h('th', { className: 'wbx-num' }, '平均'),
+                h('th', { className: 'wbx-num' }, 'P50'), h('th', { className: 'wbx-num' }, 'P90'),
+                h('th', { className: 'wbx-num' }, 'P99'), h('th', { className: 'wbx-num' }, '最大'))),
+              h('tbody', null, perfData.rows.map(row => h('tr', { key: row.label },
+                h('td', null, row.label, h('span', { className: 'wbx-muted' }, ` · ${row.unit}`)),
+                h('td', { className: 'wbx-num' }, fmtMetric(row.avg, row.unit)),
+                h('td', { className: 'wbx-num' }, fmtMetric(row.p50, row.unit)),
+                h('td', { className: 'wbx-num' }, fmtMetric(row.p90, row.unit)),
+                h('td', { className: 'wbx-num' }, fmtMetric(row.p99, row.unit)),
+                h('td', { className: 'wbx-num' }, fmtMetric(row.max, row.unit))))))),
+          h('p', { className: 'wbx-muted' },
+            '网关从用量日志尾部采样后计算，与它自己的看板同源；成功率只看这批采样行。'),
+        )
+      : (perf.error ? h(Notice, { tone: 'warn' }, `性能分位不可用：${perf.error}`) : null),
+
+    // ================= 积分换算（每 100M Token 消耗） =====================
+    trendTop.length > 0 && trendDates.length > 0
+      ? h(Card, {
+          title: '积分换算趋势',
+          sub: `每 100M Token 实际扣分 · 近 ${fmtInt(trendDates.length)} 天 · 仅统计成功且有扣分的文本对话`,
+          side: h(Btn, { mini: true, busy: creditTrend.loading, onClick: () => creditTrend.reload() }, '刷新'),
+        },
+          h(LineChart, {
+            series: trendTop.slice(0, 3).map((row, index) => ({
+              key: row.model,
+              label: row.model,
+              className: index === 1 ? 'wbx-line--alt' : undefined,
+              values: row.values,
+            })),
+            labels: trendLabels,
+            height: 170,
+            legend: true,
+            ariaLabel: '各模型每 100M Token 的积分消耗趋势',
+            emptyText: '该区间没有同时记录 Token 与扣分的成功对话',
+          }),
+          h('div', { className: 'wbx-table-wrap' },
+            h('table', { className: 'wbx-table' },
+              h('thead', null, h('tr', null,
+                h('th', null, '模型'), h('th', { className: 'wbx-num' }, '样本'),
+                h('th', { className: 'wbx-num' }, 'Token'), h('th', { className: 'wbx-num' }, '积分'),
+                h('th', { className: 'wbx-num' }, '每 100M Token'))),
+              h('tbody', null, trendTop.map(row => {
+                const rate = row.totalTokens > 0 ? (row.totalCredits / row.totalTokens) * 100000000 : 0
+                return h('tr', { key: row.model },
+                  h('td', { className: 'wbx-mono', title: row.model }, row.model || '—'),
+                  h('td', { className: 'wbx-num' }, fmtInt(row.samples)),
+                  h('td', { className: 'wbx-num' }, fmtCompact(row.totalTokens)),
+                  h('td', { className: 'wbx-num' }, fmtCredits(row.totalCredits)),
+                  h('td', { className: 'wbx-num' }, rate > 0 ? fmtCredits(rate) : '—'))
+              })))),
+        )
+      : null,
 
     h('div', { className: 'wbx-grid' },
       h(Card, { title: '剩余额度', sub: '来自 /usage/remaining · 按账号与模型' },
@@ -4388,6 +5786,9 @@ function SettingsModule(props) {
       launcher: str(config.launcher),
       pollSeconds: num(config.pollSeconds) || 15,
       autoLogin: config.autoLogin !== false,
+      updateRepo: str(config.updateRepo),
+      modelWatchMinutes: num(config.modelWatchMinutes) === 0 ? 0 : (num(config.modelWatchMinutes) || 15),
+      intlModelAlias: config.intlModelAlias !== false,
     })
   }, [status.data, draft])
 
@@ -4554,6 +5955,24 @@ function SettingsModule(props) {
               placeholder: '留空即可；如 start-wb-proxy.bat',
               onChange: value => setDraft({ ...draft, launcher: value }),
             }),
+            h(Field, {
+              className: 'wbx-form-wide',
+              label: '更新仓库（owner/repo，网关自身的更新链使用）',
+              value: draft.updateRepo,
+              placeholder: str(config.updateRepoDefault) || 'niyouqianma/workbuddy2api-hub',
+              onChange: value => setDraft({ ...draft, updateRepo: value }),
+            }),
+            h(Field, {
+              className: 'wbx-form-wide',
+              label: '模型倍率巡检间隔（分钟，0 = 关闭）',
+              value: draft.modelWatchMinutes,
+              placeholder: '15',
+              onChange: value => setDraft({ ...draft, modelWatchMinutes: value }),
+            }),
+            h(SwitchLine, {
+              checked: draft.intlModelAlias !== false,
+              onChange: value => setDraft({ ...draft, intlModelAlias: value }),
+            }, '国际版 DeepSeek Flash 出站改名到付费 -sg（关闭后请求直达免费的 deepseek-v4.1-flash，需重启网关生效）'),
           )
         : h(Skeleton, { rows: 2 }),
       h('div', { className: 'wbx-row' },
@@ -4565,6 +5984,16 @@ function SettingsModule(props) {
       ),
       h('p', { className: 'wbx-muted' },
         '面板密码只送到本机 Host（DSH 进程）用于换取网关会话令牌，浏览器脚本拿不到它；令牌保存在内存，网关重启后本插件会自动重新登录一次。'),
+      // The repository only reaches the gateway as a start-time environment
+      // variable, so a running process keeps the previous value. Saying so here is
+      // what stops "I changed it and nothing happened".
+      str(config.updateRepo) && str(config.updateRepoApplied) && str(config.updateRepo) !== str(config.updateRepoApplied)
+        ? h(Notice, { tone: 'warn' },
+            `更新仓库已改为 ${str(config.updateRepo)}，但当前运行的网关仍以 ${str(config.updateRepoApplied)} 启动；在「网关进程」里重启一次后生效。`)
+        : (str(config.updateRepo) && !str(config.updateRepoApplied)
+            ? h('p', { className: 'wbx-muted' },
+                '当前网关不是由本插件启动的，无法确认它使用哪个仓库检查更新；用「网关进程 → 启动网关」接管后即可确认。')
+            : null),
     ),
 
     h(Card, { title: '网关进程', sub: '可直接从这里启动/停止网关，不需要另外运行启动脚本' },
@@ -4710,6 +6139,29 @@ function LogsModule(props) {
     }
   }
 
+  /**
+   * Download the gateway's own log file.
+   *
+   * `/logs/export` answers with `text/plain` + an attachment filename, not JSON,
+   * so it goes through the Host's `/download` route rather than the JSON
+   * passthrough. The gateway applies its own masking to those lines.
+   */
+  async function exportLogs() {
+    setBusy('export')
+    setNotice(null)
+    try {
+      const saved = await downloadFromGateway('/logs/export')
+      setNotice({
+        tone: 'ok',
+        text: `已导出 ${str(saved.name)}（${fmtCompact(saved.bytes)} 字节）`,
+      })
+    } catch (error) {
+      setNotice({ tone: 'bad', text: `导出失败：${errText(error)}` })
+    } finally {
+      setBusy('')
+    }
+  }
+
   const mode = str(logs.data && logs.data.mode) || 'memory'
   const total = num(logs.data && logs.data.total)
 
@@ -4764,6 +6216,7 @@ function LogsModule(props) {
 
       h('div', { className: 'wbx-row' },
         h(Btn, { mini: true, busy: busy === 'clear', variant: 'danger', onClick: clearLogs }, '清空日志'),
+        h(Btn, { mini: true, busy: busy === 'export', onClick: exportLogs, title: '把网关日志下载为文本文件' }, '导出日志'),
         h('span', { className: 'wbx-row-end' }),
         str(logs.data && logs.data.stored) && mode === 'db'
           ? h('span', { className: 'wbx-muted' }, `库内 ${fmtInt(logs.data.stored)} 条 · ${fmtCompact(logs.data.db_bytes)} B`)
@@ -4771,6 +6224,867 @@ function LogsModule(props) {
       ),
     ),
   )
+}
+
+    // ===== src/client/07a-updates.js =====
+// ---------------------------------------------------------------------------
+// 更新
+//
+// One question: is the gateway this panel talks to older than the newest stable
+// release? Two different processes answer the two halves of that:
+//
+//   * discovery — this plugin's Host half asks GitHub (routes `/update`,
+//     `/update/check`, `/update/preferences`). It answers even when the gateway's
+//     own updater is stale, which is exactly the case on an installation made from
+//     the v2.0.1/v2.1.x portable package: its bundled `wb_updates.py` still points
+//     at a repository that no longer exists, so its 检查更新 answers `HTTP 404`.
+//   * installation — the gateway's own updater owns it (`POST /updates/install`),
+//     because a running process is the only thing that knows its port, its package
+//     layout and its retained backups. The panel queues that request and shows the
+//     progress the gateway reports.
+//
+// The panel never downloads an archive itself, and never claims a version changed
+// until the gateway comes back *reporting* that version.
+// ---------------------------------------------------------------------------
+
+/** How the gateway's own update chain advertises itself on `/updates`. */
+function updateChainState(status, config) {
+  const s = obj(status)
+  const gateway = obj(s.gateway)
+  if (gateway.reachable !== true) {
+    return {
+      tone: 'idle',
+      label: '网关离线',
+      detail: '网关未运行，无法安装或回退；发现更新仍然可用。',
+      installable: false,
+    }
+  }
+  const repo = str(obj(config).updateRepo)
+  const applied = str(obj(config).updateRepoApplied)
+  if (repo && applied && repo !== applied) {
+    // The repository change only reaches the gateway as a start-time environment
+    // variable, so a running process still holds the previous value.
+    return {
+      tone: 'warn',
+      label: '需重启网关',
+      detail: `安装源为 ${applied}（当前运行的网关以它启动）；改成 ${repo} 需要先「停止」再「启动」网关才会生效。`,
+      installable: false,
+    }
+  }
+  if (repo && !applied) {
+    return {
+      tone: 'warn',
+      label: '更新源未生效',
+      detail: '网关不是由本插件启动的，无法确认它使用哪个仓库检查更新；在「设置 → 网关进程」点「停止」再「启动」即可接管。',
+      installable: false,
+    }
+  }
+  return {
+    tone: 'ok',
+    label: '可安装',
+    detail: `安装源 ${repo || '网关内置默认仓库'}：网关将自行下载、校验并替换程序文件。`,
+    installable: true,
+  }
+}
+
+/** The gateway's own answer from `/updates`, normalized for display. */
+function gatewayUpdateState(payload) {
+  const data = obj(payload)
+  const install = obj(data.installation)
+  return {
+    reported: Object.keys(data).length > 0,
+    currentVersion: str(data.current_version),
+    latestVersion: str(data.latest_version),
+    updateAvailable: data.update_available === true,
+    enabled: data.enabled === true,
+    checking: data.checking === true,
+    lastAttempt: str(data.last_attempt),
+    lastSuccess: str(data.last_success),
+    lastError: str(data.last_error),
+    releaseUrl: str(data.release_url),
+    installEnabled: data.install_enabled === true,
+    rollbackEnabled: data.rollback_enabled === true,
+    state: str(install.state) || 'idle',
+    stateVersion: str(install.version),
+    stateMessage: str(install.message),
+    stateUpdatedAt: str(install.updated_at),
+  }
+}
+
+/** The states an install/rollback task passes through, in the gateway's own words. */
+const INSTALL_STATE_LABELS = {
+  idle: '空闲',
+  queued: '已排队',
+  downloading: '下载中',
+  verifying: '校验中',
+  backing_up: '备份中',
+  stopping: '停止网关',
+  applying: '安装文件',
+  restoring: '恢复文件',
+  restarting: '重启网关',
+  checking: '健康检查',
+  succeeded: '已完成',
+  restored: '已回退',
+  rolling_back: '正在回退',
+  rolled_back: '已回退',
+  failed: '失败',
+  unavailable: '不可用',
+}
+
+/** True while the gateway says a task is still running. */
+const INSTALL_ACTIVE_STATES = new Set([
+  'queued', 'downloading', 'verifying', 'backing_up', 'stopping',
+  'applying', 'restoring', 'restarting', 'checking', 'rolling_back',
+])
+
+function installStateLabel(state) {
+  const text = str(state) || 'idle'
+  return INSTALL_STATE_LABELS[text] || text
+}
+
+function installStateTone(state) {
+  const text = str(state)
+  if (text === 'succeeded' || text === 'restored' || text === 'rolled_back') return 'ok'
+  if (text === 'failed') return 'bad'
+  if (INSTALL_ACTIVE_STATES.has(text)) return 'accent'
+  return 'idle'
+}
+
+/**
+ * Classify a release note into what this plugin can actually act on.
+ *
+ * The 发布说明 is the *gateway's* changelog. This panel is a console for the
+ * gateway's management API, not the gateway itself, so a note's usefulness depends
+ * on whether the panel surfaces that area at all. In particular CodeArts is a
+ * third-exit feature that lives in the gateway's own dashboard — the panel's
+ * CodeArts page was removed deliberately, so those notes are skipped rather than
+ * tempting the user into rebuilding a surface nobody maintains.
+ *
+ * Verdicts:
+ *   skip  — outside the panel's coverage (CodeArts, TTS/ASR, images, MCP, agents…)
+ *   using — something this panel already shows today
+ *   adopt — a gateway improvement this panel can surface a little better
+ */
+const NOTE_SCOPES = [
+  // --- outside this panel's coverage ---------------------------------------
+  { verdict: 'skip', re: /CodeArts|codearts/i, scope: 'CodeArts' },
+  { verdict: 'skip', re: /语音|TTS|ASR|audio\//i, scope: '语音' },
+  { verdict: 'skip', re: /去水印|strip-watermark|生图|改图|生视频|文本嵌入|embeddings|\/mcp\b|MCP 服务|MCP 媒体/i, scope: '媒体 / MCP' },
+  { verdict: 'skip', re: /^MCP/i, scope: '媒体 / MCP' },
+  { verdict: 'skip', re: /智能体/i, scope: '智能体' },
+  // --- already surfaced by this panel -------------------------------------
+  { verdict: 'using', re: /临期|expiring/i, scope: '账号' },
+  { verdict: 'using', re: /不可续期|invalid_grant|凭证/i, scope: '账号' },
+  { verdict: 'using', re: /降级链|fallback_from|6004/i, scope: '用量 / 降级' },
+  { verdict: 'using', re: /全量备份|数据备份|备份与恢复/i, scope: '更新 / 备份' },
+  { verdict: 'using', re: /积分换算|性能分位|用量与请求列表|请求列表|用量明细/i, scope: '用量' },
+  { verdict: 'using', re: /账号表 11 列|账号表列宽|账号表/i, scope: '账号' },
+  // --- gateway improvements this panel can surface better ----------------
+  { verdict: 'adopt', re: /日志/i, scope: '日志' },
+  { verdict: 'adopt', re: /用量|请求列表|加载|提速|gzip/i, scope: '用量' },
+  { verdict: 'adopt', re: /更新源|更新包|便携|仓库/i, scope: '更新' },
+  { verdict: 'adopt', re: /签到|活跃|连登|猫猫|旅行|任务|福利|排程/i, scope: '自动化' },
+  { verdict: 'adopt', re: /黑名单/i, scope: '设置' },
+  { verdict: 'adopt', re: /默认出口|出口感知|统一模型/i, scope: '网关' },
+]
+
+/** Trim one changelog bullet down to a readable line for the 采纳建议 table. */
+function noteHeadline(text) {
+  return str(text)
+    .replace(/\*\*/g, '')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/`/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 110)
+}
+
+/**
+ * Split one release's body into classified notes.
+ *
+ * Only `- **…**` bullets are considered: those carry the actual change, while the
+ * 「全量测试」 line and the `## vX` headings are noise for a decision table. A note
+ * that matches nothing stays `adopt` with scope 网关 rather than being dropped —
+ * better to over-report a gateway change than to silently hide one.
+ */
+function classifyNotes(body) {
+  const out = []
+  for (const raw of str(body).split(/\r?\n/)) {
+    const line = raw.trim()
+    if (!/^[-*]\s/.test(line) || !/\*\*/.test(line)) continue
+    const text = noteHeadline(line.replace(/^[-*]\s+/, ''))
+    if (!text || /^全量测试/.test(text)) continue
+    const hit = NOTE_SCOPES.find(entry => entry.re.test(text))
+    out.push({
+      text,
+      verdict: hit ? hit.verdict : 'adopt',
+      scope: hit ? hit.scope : '网关',
+    })
+    if (out.length >= 60) break
+  }
+  return out
+}
+
+/**
+ * Classify every release the user would actually install.
+ *
+ * The question 「点更新时会采纳什么」 is about the whole jump (here v2.1.3 →
+ * v2.3.5), not only the newest tag — a CodeArts note from v2.3.2 is just as
+ * skipped as one from v2.3.5. So this walks every release Newer than the running
+ * gateway and tags each row with its version. Identical bullets (the same change
+ * repeated across patch releases) are collapsed to their newest occurrence.
+ */
+function classifyUpgrade(releases, currentVersion) {
+  const rows = []
+  const seen = new Set()
+  for (const entry of arr(releases)) {
+    const release = obj(entry)
+    const version = str(release.version)
+    if (!version) continue
+    if (release.newer !== true && !isVersionNewer(version, currentVersion)) continue
+    for (const note of classifyNotes(release.notes)) {
+      if (seen.has(note.text)) continue
+      seen.add(note.text)
+      rows.push({ ...note, version })
+    }
+  }
+  return rows.slice(0, 60)
+}
+
+/** Local copy of the compare used by the Host, so the view never drifts from it. */
+function isVersionNewer(candidate, current) {
+  const a = String(candidate || '').split('.').map(part => Number(part) || 0)
+  const b = String(current || '').split('.').map(part => Number(part) || 0)
+  for (let i = 0; i < Math.max(a.length, b.length); i += 1) {
+    const left = a[i] || 0
+    const right = b[i] || 0
+    if (left !== right) return left > right
+  }
+  return false
+}
+
+/** One "have → want" pair. */
+function VersionPair(props) {
+  const p = props || {}
+  return h('div', { className: 'wbx-update-pair' },
+    h('div', { className: 'wbx-update-version' },
+      h('span', { className: 'wbx-update-version-k' }, p.currentLabel || '当前'),
+      h('span', {
+        className: 'wbx-update-version-v',
+        'data-tone': p.currentTone || 'idle',
+        title: p.currentTitle || undefined,
+      }, str(p.current) || '未知')),
+    p.next
+      ? h('span', { className: 'wbx-update-arrow', 'aria-hidden': true }, '→')
+      : null,
+    p.next
+      ? h('div', { className: 'wbx-update-version' },
+          h('span', { className: 'wbx-update-version-k' }, p.nextLabel || '最新'),
+          h('span', {
+            className: 'wbx-update-version-v',
+            'data-tone': p.nextTone || 'accent',
+            title: p.nextTitle || undefined,
+          }, str(p.next)))
+      : null)
+}
+
+/** One-line summary of the gateway's data-backup state (v2.2.7+). */
+function dataBackupSummary(payload) {
+  const data = obj(payload)
+  const phase = str(data.phase) || 'idle'
+  return {
+    phase,
+    id: str(data.id),
+    files: num(data.files),
+    bytes: num(data.bytes),
+    groups: arr(data.groups),
+    active: phase !== 'idle' && phase !== '',
+  }
+}
+
+/** Queue an export of the gateway's own data archive (accounts, settings, usage). */
+async function exportDataBackup() {
+  return downloadFromGateway('/settings/data-backup/export')
+}
+
+function UpdatesModule(props) {
+  const p = props || {}
+  const pollMs = Math.max(5, num(p.pollSeconds) || 15) * 1000
+  const [notice, setNotice] = React.useState(null)
+  const [busy, setBusy] = React.useState('')
+  const [background, setBackground] = React.useState(null)
+  const [sourceType, setSourceType] = React.useState('')
+  const [sourceValue, setSourceValue] = React.useState('')
+  const [confirmInstall, setConfirmInstall] = React.useState(false)
+  const [confirmRollback, setConfirmRollback] = React.useState('')
+
+  // Two independent reads: what this plugin discovered, and what the gateway's own
+  // update chain reports. They answer different questions and either can be down.
+  const status = useLoader(fetchStatus, [], pollMs * 2)
+  const update = useLoader(fetchUpdate, [], pollMs * 2)
+  const gatewayUpdates = useLoader(async () => (await gwData('/updates')).payload, [], pollMs * 2)
+  const backups = useLoader(async () => (await gwData('/updates/backups')).payload, [], pollMs * 6)
+  // Data backup arrived in v2.2.7 (`/settings/data-backup`). A build without it
+  // answers 404, and the card is then not rendered at all rather than showing a
+  // permanent failure for a feature that version never had.
+  const dataBackup = useLoader(async () => {
+    const result = await gwData('/settings/data-backup')
+    return { ok: result.ok, error: result.error, payload: result.payload }
+  }, [], pollMs * 10)
+
+  const updateData = obj(update.data && update.data.update)
+  const config = obj(status.data && status.data.config)
+  const source = obj(updateData.source)
+  const gateway = gatewayUpdateState(gatewayUpdates.data)
+  const chain = updateChainState(obj(update.data), config)
+  const active = INSTALL_ACTIVE_STATES.has(gateway.state)
+  /** The gateway dashboard, for the manual steps and the OAuth note. */
+  const dashboardUrl = str(config.baseUrl) || 'http://127.0.0.1:8788/'
+
+  // Seed the editable source from the saved preference, and re-seed when a check
+  // result changes it. Keyed on the value itself, so typing is never clobbered by
+  // the 15-second poll returning an identical answer.
+  const seedKey = `${str(source.type)}|${str(source.value)}|${updateData.background === true ? 1 : 0}`
+  React.useEffect(() => {
+    if (background !== null && sourceType) return
+    setSourceType(str(source.type) || 'none')
+    setSourceValue(str(source.value))
+    setBackground(updateData.background === true)
+  }, [seedKey, background, sourceType, source])
+
+  /** While a task runs, poll faster: the gateway reports each step. */
+  const installPollMs = active ? 2000 : 0
+  const installStatus = useLoader(
+    async () => active ? (await gwData('/updates')).payload : gatewayUpdates.data,
+    [active],
+    installPollMs,
+  )
+
+  // A finished install changes the running build; the header and the discovery
+  // card must both be told, or the panel would keep showing the old version.
+  const finishedState = str(obj(installStatus.data).installation
+    ? obj(obj(installStatus.data).installation).state
+    : gateway.state)
+  React.useEffect(() => {
+    if (finishedState === 'succeeded' || finishedState === 'restored' || finishedState === 'rolled_back') {
+      void status.reload()
+      void update.reload()
+    }
+  }, [finishedState])
+
+  async function runCheck() {
+    setBusy('check')
+    setNotice(null)
+    try {
+      const next = await checkUpdate()
+      const latest = str(next.latestVersion)
+      const skipped = str(next.skipped)
+      if (str(next.lastError)) {
+        setNotice({ tone: 'warn', text: `检查失败：${str(next.lastError)}（${str(next.source && next.source.label)}）` })
+      } else if (next.configured === false || next.source && next.source.configured === false) {
+        // Nothing was asked: with 来源类型 = 不检查 there is no repository to read.
+        // Saying "已是最新版本" here would be an answer to a question nobody asked.
+        setNotice({ tone: 'warn', text: '当前没有可用的更新源：先选择来源并保存，再检查。' })
+      } else if (skipped === 'already running') {
+        setNotice({ tone: 'info', text: '上一次检查还在进行，稍后再试。' })
+      } else if (next.unknownCurrent === true) {
+        setNotice({ tone: 'warn', text: `已读到最新稳定版 ${latest || '—'}，但还没读到网关自身版本；确认网关在线后再检查一次。` })
+      } else if (next.updateAvailable === true) {
+        setNotice({ tone: 'ok', text: `发现新版本 ${latest}（当前 ${str(next.currentVersion)}）` })
+      } else if (skipped) {
+        setNotice({ tone: 'info', text: `本次检查未执行（${skipped}）；没有发出任何请求。` })
+      } else {
+        setNotice({
+          tone: 'ok',
+          text: latest
+            ? `已是最新版本 ${str(next.currentVersion)}（仓库最新 ${latest}）`
+            : `已是最新版本 ${str(next.currentVersion)}`,
+        })
+      }
+      await Promise.all([update.reload(), status.reload()])
+    } catch (error) {
+      setNotice({ tone: 'bad', text: `检查更新失败：${errText(error)}` })
+    } finally {
+      setBusy('')
+    }
+  }
+
+  async function savePreferences(patch, label) {
+    setBusy('save-prefs')
+    setNotice(null)
+    try {
+      const next = await saveUpdatePreferences(patch)
+      setNotice({
+        tone: 'ok',
+        text: `${label}已保存${obj(next.source).configured ? '' : '（尚无可用更新源）'}`,
+      })
+      await Promise.all([update.reload(), status.reload()])
+    } catch (error) {
+      setNotice({ tone: 'bad', text: `保存失败：${errText(error)}` })
+    } finally {
+      setBusy('')
+    }
+  }
+
+  /** Queue the gateway's own install for the release discovery just found. */
+  async function installLatest() {
+    if (!confirmInstall) {
+      setConfirmInstall(true)
+      setNotice({
+        tone: 'warn',
+        text: '安装会先停止网关、替换程序文件再重启；确认请再点一次「确认安装」。数据目录（账号 / 用量）不会被替换。',
+      })
+      return
+    }
+    setConfirmInstall(false)
+    setBusy('install')
+    setNotice(null)
+    try {
+      // The gateway refuses unless its own check last succeeded, and its check
+      // answers `HTTP 404` on builds that still point at the retired repository.
+      // So ask it to check first with the repository it was started with, then
+      // queue the install it just validated.
+      const checked = await gwAction('/updates/check', {})
+      if (!checked.ok) throw new Error(checked.message)
+      const payload = obj(checked.payload)
+      if (payload.update_available !== true) {
+        const reason = str(payload.last_error) || str(payload.msg) || '网关检查后认为没有可安装的新版本'
+        setNotice({
+          tone: 'warn',
+          text: `网关未确认可安装：${reason}。若网关报 HTTP 404，说明它仍在检查已停用的旧仓库——在「设置 → 网关进程」重启一次网关，让它带上 WB_UPDATE_REPO 后再试。`,
+        })
+        return
+      }
+      const queued = await gwAction('/updates/install', {})
+      if (!queued.ok) throw new Error(queued.message)
+      setNotice({
+        tone: 'ok',
+        text: `安装任务已排队（${str(obj(queued.payload).version) || str(payload.latest_version)}）；网关会自行重启，进度见下方。`,
+      })
+      await gatewayUpdates.reload()
+    } catch (error) {
+      setNotice({ tone: 'bad', text: `安装失败：${errText(error)}` })
+    } finally {
+      setBusy('')
+    }
+  }
+
+  /** Download the gateway's full data archive (accounts + settings + usage). */
+  async function downloadBackup() {
+    setBusy('export-backup')
+    setNotice(null)
+    try {
+      const saved = await exportDataBackup()
+      setNotice({ tone: 'ok', text: `已导出 ${str(saved.name)}（${fmtCompact(saved.bytes)} 字节）` })
+      await dataBackup.reload()
+    } catch (error) {
+      setNotice({ tone: 'bad', text: `导出备份失败：${errText(error)}` })
+    } finally {
+      setBusy('')
+    }
+  }
+
+  /**
+   * Queue a restore of one retained backup.
+   *
+   * Two steps, like the install button: a rollback stops and restarts the gateway,
+   * and a mis-click on the wrong row would otherwise downgrade a running service.
+   */
+  async function rollbackTo(version) {
+    const target = str(version)
+    if (!target) return
+    if (confirmRollback !== target) {
+      setConfirmRollback(target)
+      setNotice({
+        tone: 'warn',
+        text: `回退到 ${target} 会停止网关并恢复该备份的程序文件（accounts / usage 不动）；确认请再点一次该行的「确认回退」。`,
+      })
+      return
+    }
+    setConfirmRollback('')
+    setBusy(`rollback:${target}`)
+    setNotice(null)
+    try {
+      const result = await gwAction('/updates/rollback', { version: target })
+      if (!result.ok) throw new Error(result.message)
+      setNotice({ tone: 'ok', text: `回退任务已排队：将恢复到 ${target}；进度见下方。` })
+      await gatewayUpdates.reload()
+    } catch (error) {
+      setNotice({ tone: 'bad', text: `回退失败：${errText(error)}` })
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const releases = arr(updateData.releases)
+  const backupRows = arr(backups.data && backups.data.backups)
+  const notes = str(updateData.notes)
+  /** Every note between the running gateway and the newest release, classified. */
+  const adoptableNotes = classifyUpgrade(releases, str(updateData.currentVersion))
+  const currentVersion = str(updateData.currentVersion) || '未知'
+  const latestVersion = str(updateData.latestVersion)
+  const available = updateData.updateAvailable === true
+  const gatewayVersion = str(obj(obj(update.data).gateway).version)
+  const sourceHint = sourceType === 'github'
+    ? 'owner/repo，默认 niyouqianma/workbuddy2api-hub'
+    : sourceType === 'manifest'
+      ? 'https://…/update.json，返回 { tag | version, url, notes } 或 { latest: { … } }'
+      : sourceType === 'file'
+        ? '本机清单文件路径，例如 D:\\builds\\update.json'
+        : sourceType === 'npm'
+          ? '包名，例如 workbuddy2api-hub'
+          : '选择一种更新源后保存'
+
+  return h('div', { className: 'wbx-stack' },
+    notice ? h(Notice, { tone: notice.tone, onClose: () => setNotice(null) }, notice.text) : null,
+    update.error ? h(Notice, { tone: 'bad' }, `更新状态读取失败：${update.error}`) : null,
+
+    // ================= 版本对照 =================
+    h(Card, {
+      title: '网关版本',
+      sub: source.configured ? str(source.label) : '未配置更新源',
+      side: h('div', { className: 'wbx-row' },
+        // One status line only: the notice below already explains a failure, so the
+        // pill does not repeat it as a second "上次检查失败".
+        h(Pill, {
+          tone: updateData.lastError ? 'warn' : (available ? 'warn' : (latestVersion ? 'ok' : 'idle')),
+        }, available
+          ? `有新版本 ${latestVersion}`
+          : (latestVersion ? '已是最新' : '尚未检查')),
+        h(Btn, { mini: true, busy: busy === 'check' || updateData.checking === true, onClick: runCheck }, '立即检查')),
+    },
+      update.loading && !update.data
+        ? h(Skeleton, { rows: 2 })
+        : h('div', { className: 'wbx-stack' },
+            h(VersionPair, {
+              currentLabel: '网关当前版本',
+              current: currentVersion,
+              currentTone: updateData.unknownCurrent === true ? 'idle' : 'idle',
+              currentTitle: gatewayVersion && gatewayVersion !== currentVersion
+                ? `网关心跳报告 ${gatewayVersion}`
+                : undefined,
+              next: latestVersion || '',
+              nextLabel: '仓库最新稳定版',
+              nextTone: available ? 'warn' : 'accent',
+              nextTitle: str(updateData.publishedAt) ? `发布 ${fmtIso(updateData.publishedAt)}` : undefined,
+            }),
+            h('p', { className: 'wbx-update-headline' },
+              updateData.unknownCurrent === true
+                ? '还没读到网关自身的版本号：网关离线时无法回答「是否需要更新」。'
+                : available
+                  ? `网关落后 ${str(updateData.latestVersion)}：${notes ? '下方是发布说明，安装入口在「安装与回退」。' : '安装入口在「安装与回退」。'}`
+                  : latestVersion
+                    ? '当前网关已是最新的稳定版。'
+                    : '尚未检查过；背景检查默认关闭，点「立即检查」只发生一次请求。'),
+            updateData.lastError
+              ? h(Notice, { tone: 'warn' }, `上次检查失败：${str(updateData.lastError)}`)
+              : null,
+            h('div', { className: 'wbx-update-grid' },
+              h(KV, { k: '上次检查', v: fmtIso(updateData.lastAttempt) }),
+              h(KV, { k: '上次成功', v: fmtIso(updateData.lastSuccess) }),
+              h(KV, {
+                k: '自动检查',
+                v: updateData.background
+                  ? `每 ${fmtInt(num(obj(updateData.policy).intervalHours) || 24)} 小时一次`
+                  : '关闭',
+              }),
+              h(KV, {
+                k: '下次检查',
+                v: updateData.background ? fmtIso(updateData.nextDueAt) : '—',
+              }),
+              h(KV, { k: '本插件版本', v: str(obj(status.data && status.data.plugin).version) || '—' }),
+              h(KV, { k: '网关心跳版本', v: gatewayVersion || '—' })),
+            str(updateData.releaseUrl)
+              ? h('div', { className: 'wbx-row' },
+                  h('a', {
+                    className: 'wbx-update-link',
+                    href: str(updateData.releaseUrl),
+                    target: '_blank',
+                    rel: 'noreferrer',
+                  }, '打开发布页 ↗'),
+                  str(updateData.portableZip)
+                    ? h('span', { className: 'wbx-muted' },
+                        `便携包 ${str(updateData.portableZip)}`,
+                        updateData.hasChecksums === true ? ' · 附 SHA256SUMS' : '')
+                    : null)
+              : null,
+          ),
+    ),
+
+    // ================= 发布说明 =================
+    notes
+      ? h(Card, {
+          title: '发布说明',
+          sub: `${str(updateData.latestTag) || latestVersion}${str(updateData.publishedAt) ? ` · 发布于 ${fmtIso(updateData.publishedAt)}` : ''}`,
+        },
+          h('pre', { className: 'wbx-update-notes' }, notes))
+      : null,
+
+    // ================= 采纳建议（按本插件是否接管来分类） =================
+    //
+    // 发布说明是整个网关的变更清单，而本插件不是网关本身：里面的 CodeArts 能力
+    // 面板并不接管（该页面已删除），如果只把说明原文摆出来，读者会以为这些改动
+    // 也会进到面板里。所以这里按「本插件是否采纳」逐条标注，CodeArts 一律跳过，
+    // 其余标为可采纳 / 已在用，并在底部给出跳过的原因。
+    adoptableNotes.length > 0
+      ? h(Card, {
+          title: '采纳建议',
+          sub: `按本插件的覆盖范围分类 · ${fmtInt(adoptableNotes.length)} 条`,
+          side: h('div', { className: 'wbx-row' },
+            h(Chip, { tone: 'ok' }, `采纳 ${fmtInt(adoptableNotes.filter(item => item.verdict !== 'skip').length)}`),
+            h(Chip, { tone: 'idle' }, `跳过 ${fmtInt(adoptableNotes.filter(item => item.verdict === 'skip').length)}`)),
+        },
+          h('div', { className: 'wbx-table-wrap' },
+            h('table', { className: 'wbx-table' },
+              h('thead', null, h('tr', null,
+                h('th', null, '结论'), h('th', null, '版本'), h('th', null, '范围'), h('th', null, '改动'))),
+              h('tbody', null, adoptableNotes.map((item, index) => h('tr', { key: index },
+                h('td', null, h(Chip, {
+                  tone: item.verdict === 'skip' ? 'idle' : (item.verdict === 'using' ? 'ok' : 'warn'),
+                }, item.verdict === 'skip' ? '跳过' : (item.verdict === 'using' ? '已在用' : '可采纳'))),
+                h('td', { className: 'wbx-mono' }, item.version || '—'),
+                h('td', null, item.scope),
+                h('td', null, item.text)))))),
+          // The one-line reason belongs under the table, not repeated in every row.
+          h('p', { className: 'wbx-muted' },
+            'CodeArts 相关改动全部跳过：本插件的 CodeArts 页面已移除，这些能力只在网关看板里使用，'
+            + '采纳进面板会引入一套不再维护的界面。其余条目按插件现有能力择要采纳，不影响网关自身升级。'),
+        )
+      : null,
+
+    // ================= 安装与回退 =================
+    h(Card, {
+      title: '安装与回退',
+      sub: '由网关自己的更新链执行：下载 → 校验 SHA-256 → 备份 → 停网关 → 替换 → 重启 → 健康检查',
+      side: h('div', { className: 'wbx-row' },
+        h(Chip, { tone: chain.tone }, chain.label),
+        h(Btn, { mini: true, busy: gatewayUpdates.loading, onClick: () => gatewayUpdates.reload() }, '刷新')),
+    },
+      gatewayUpdates.error ? h(Notice, { tone: 'bad' }, gatewayUpdates.error) : null,
+      // Always state which repository the *gateway* will install from. Discovery can
+      // be pointed at a fork while the gateway still installs from its own start-time
+      // value, and a user who only sees "有新版本" would never know the difference.
+      h(Notice, { tone: chain.tone === 'ok' ? 'info' : 'warn' }, chain.detail),
+
+      h('div', { className: 'wbx-update-grid' },
+        h(KV, { k: '安装源仓库', v: h('span', { className: 'wbx-mono' }, str(config.updateRepo) || '网关内置默认') }),
+        h(KV, { k: '网关更新检查', v: gateway.reported ? (gateway.enabled ? '每日自动' : '仅手动') : '网关未报告' }),
+        h(KV, { k: '网关侧最新', v: gateway.latestVersion || '—' }),
+        h(KV, { k: '可安装', v: gateway.installEnabled ? '已启用' : '未启用' }),
+        h(KV, { k: '可回退', v: gateway.rollbackEnabled ? '已启用' : '未启用' }),
+        h(KV, { k: '网关上次检查', v: fmtIso(gateway.lastSuccess) !== '—' ? fmtIso(gateway.lastSuccess) : fmtIso(gateway.lastAttempt) }),
+        gateway.lastError
+          ? h(KV, { k: '网关上次错误', v: h('span', { style: { color: 'var(--wbx-bad)' } }, gateway.lastError) })
+          : null),
+
+      h('div', { className: 'wbx-row' },
+        h(Btn, {
+          variant: 'primary',
+          busy: busy === 'install' || active,
+          disabled: available !== true || chain.installable !== true || active,
+          // An install has named stages and takes a while: the label keeps saying so.
+          busyLabel: active ? `正在安装（${installStateLabel(gateway.state)}）…` : '提交安装请求…',
+          title: available !== true
+            ? '没有可安装的新版本'
+            : (chain.installable !== true ? chain.detail : '让网关下载、校验并安装最新稳定版'),
+          onClick: installLatest,
+        }, confirmInstall ? '确认安装（重启网关）' : '安装最新版本'),
+        confirmInstall
+          ? h(Btn, { mini: true, variant: 'quiet', onClick: () => { setConfirmInstall(false); setNotice(null) } }, '取消')
+          : null,
+        h('span', { className: 'wbx-row-end' }),
+        h('span', { className: 'wbx-muted' },
+          '数据目录（accounts / usage）不在更新包内，安装不会动账号与用量。')),
+
+      // ---- task progress ----
+      gateway.state !== 'idle' || gateway.stateMessage
+        ? h('div', { className: 'wbx-stack' },
+            h('div', { className: 'wbx-row' },
+              h(Pill, { tone: installStateTone(gateway.state) }, installStateLabel(gateway.state)),
+              gateway.stateVersion ? h(Chip, null, `目标 ${gateway.stateVersion}`) : null,
+              gateway.stateUpdatedAt ? h('span', { className: 'wbx-muted' }, fmtIso(gateway.stateUpdatedAt)) : null),
+            gateway.stateMessage
+              ? h('p', { className: 'wbx-muted' }, gateway.stateMessage)
+              : null,
+            installationResult(finishedState, gatewayVersion, currentVersion))
+        : null,
+
+      // ---- rollback targets ----
+      // "No backups" is a claim that needs a successful read behind it: a gateway
+      // that is offline (or a read that failed) must not be described as having
+      // retained nothing.
+      !backups.data
+        ? (backups.error
+            ? h(Notice, { tone: 'warn' }, `备份列表读取失败：${backups.error}`)
+            : (backups.loading ? h(Skeleton, { rows: 2 }) : null))
+        : backupRows.length === 0
+          ? h('p', { className: 'wbx-muted' },
+              '网关没有保留可回退的备份。保留数量由网关设置 keep_backups 决定（安装成功后才会写入一份备份）。')
+          : h('div', { className: 'wbx-stack' },
+            h('p', { className: 'wbx-muted' }, `网关保留了 ${fmtInt(backupRows.length)} 份可回退的备份：`),
+            h('div', { className: 'wbx-table-wrap' },
+              h('table', { className: 'wbx-table' },
+                h('thead', null, h('tr', null,
+                  h('th', null, '版本'), h('th', null, '时间'), h('th', null, '状态'), h('th', null, '操作'))),
+                h('tbody', null, backupRows.map((row, index) => {
+                  const item = obj(row)
+                  const version = str(item.version) || str(item.name)
+                  const complete = item.complete !== false
+                  const confirmingRollback = confirmRollback === version && Boolean(version)
+                  return h('tr', { key: version || index },
+                    h('td', { className: 'wbx-mono' }, version || '—'),
+                    h('td', null, fmtIso(item.created_at) !== '—' ? fmtIso(item.created_at) : fmtIso(item.at)),
+                    h('td', null,
+                      complete
+                        ? h(Chip, { tone: 'ok' }, '完整')
+                        : h(Chip, { tone: 'warn' }, str(item.reason) || '不完整')),
+                    h('td', null,
+                      h(Btn, {
+                        mini: true,
+                        variant: confirmingRollback ? 'danger' : 'quiet',
+                        busy: busy === `rollback:${version}`,
+                        disabled: !complete || !version || active,
+                        title: complete
+                          ? (confirmingRollback ? '再点一次确认回退' : `恢复到 ${version}`)
+                          : '备份不完整，无法回退',
+                        onClick: () => rollbackTo(version),
+                      }, confirmingRollback ? '确认回退？' : '回退')))
+                })))),
+          ),
+    ),
+
+    // ================= 更新源 =================
+    h(Card, {
+      title: '更新源与检查策略',
+      sub: '只读取公开的发布信息；失败不会影响对话与账号',
+    },
+      h('div', { className: 'wbx-update-grid' },
+        h(SelectField, {
+          label: '来源类型',
+          value: sourceType,
+          options: [
+            { value: 'github', label: 'GitHub 仓库' },
+            { value: 'manifest', label: 'JSON 清单 URL' },
+            { value: 'file', label: '本地清单文件' },
+            { value: 'npm', label: 'npm 包' },
+            { value: 'none', label: '不检查' },
+          ],
+          onChange: setSourceType,
+        }),
+        h(Field, {
+          label: '地址',
+          value: sourceValue,
+          placeholder: sourceHint,
+          disabled: sourceType === 'none',
+          onChange: setSourceValue,
+        })),
+      // The hint is the field's placeholder; a second copy under it would just repeat
+      // the same sentence on every visit.
+      source.invalid ? h(Notice, { tone: 'warn' }, '更新源地址格式不正确：按上面的示例填写后重新保存。') : null,
+      source.isDefault ? h('p', { className: 'wbx-muted' },
+        '当前使用维护中的官方仓库。网关自带的 wb_updates.py 在老便携包里仍指向已停用的旧仓库（检查必报 HTTP 404）；本插件启动网关时会用 WB_UPDATE_REPO 指向这里。') : null,
+
+      h(SwitchLine, {
+        checked: background === true,
+        disabled: busy === 'save-prefs' || background === null,
+        onChange: value => {
+          setBackground(value)
+          void savePreferences({ background: value, source: { type: sourceType, value: sourceValue } }, '自动检查')
+        },
+      }, '开启每日自动检查（默认关闭；开启后启动补查一次，之后每 24 小时一次）'),
+
+      h('div', { className: 'wbx-row' },
+        h(Btn, {
+          variant: 'primary',
+          mini: true,
+          busy: busy === 'save-prefs',
+          onClick: () => savePreferences({ background: background === true, source: { type: sourceType, value: sourceValue } }, '更新源'),
+        }, '保存更新源'),
+        // 立即检查 lives on the version card above; repeating it here would be a second
+        // button for one action.
+        h('span', { className: 'wbx-row-end' }),
+        h('span', { className: 'wbx-muted' },
+          `策略：${fmtInt(num(obj(updateData.policy).intervalHours) || 24)} 小时节流 · `
+          + `启动预算 ${fmtInt(num(obj(updateData.policy).startupBudget) || 6)} 次/小时 · `
+          + `超时 ${fmtInt(num(obj(updateData.policy).timeoutSeconds) || 10)} 秒`)),
+    ),
+
+    // ================= 历史 =================
+    releases.length > 1
+      ? h(Card, { title: '版本历史', sub: `仓库最近 ${fmtInt(releases.length)} 个稳定版` },
+          h('div', { className: 'wbx-table-wrap' },
+            h('table', { className: 'wbx-table' },
+              h('thead', null, h('tr', null,
+                h('th', null, '版本'), h('th', null, '发布'), h('th', null, '相对当前'), h('th', null, '说明'))),
+              h('tbody', null, releases.map(row => {
+                const item = obj(row)
+                const version = str(item.version)
+                const isCurrent = item.isCurrent === true
+                const newer = item.newer === true
+                return h('tr', { key: version, className: 'wbx-update-row', 'data-current': isCurrent ? 'true' : 'false' },
+                  h('td', { className: 'wbx-mono' }, version),
+                  // One marker per row: the relative-state chip below already says
+                  // 运行中 for this row, so a second "当前" flag would just repeat it.
+                  h('td', null, fmtIso(item.publishedAt)),
+                  h('td', null,
+                    isCurrent
+                      ? h(Chip, { tone: 'ok' }, '运行中')
+                      : (newer ? h(Chip, { tone: 'warn' }, '较新') : h(Chip, { tone: 'idle' }, '较早'))),
+                  h('td', null,
+                    str(item.url)
+                      ? h('a', { className: 'wbx-update-link', href: str(item.url), target: '_blank', rel: 'noreferrer' }, '发布页 ↗')
+                      : h('span', { className: 'wbx-muted' }, '—')))
+              })))),
+        )
+      : null,
+
+    // ================= 数据备份（v2.2.7+） =================
+    dataBackup.data && dataBackup.data.ok === true
+      ? (() => {
+          const info = dataBackupSummary(dataBackup.data.payload)
+          return h(Card, {
+            title: '数据备份',
+            sub: '账号、网关设置、API Key、用量流水与订阅桥数据的全量 ZIP',
+            side: h('div', { className: 'wbx-row' },
+              h(Chip, { tone: info.active ? 'accent' : 'ok' }, info.active ? '任务进行中' : '就绪'),
+              h(Btn, { mini: true, busy: busy === 'export-backup', onClick: downloadBackup }, '下载导出')),
+          },
+            h('div', { className: 'wbx-update-grid' },
+              h(KV, { k: '阶段', v: str(info.phase) || 'idle' }),
+              h(KV, { k: '文件数', v: info.files > 0 ? fmtInt(info.files) : '—' }),
+              h(KV, { k: '大小', v: info.bytes > 0 ? `${fmtCompact(info.bytes)} B` : '—' }),
+              info.groups.length > 0 ? h(KV, { k: '包含', v: info.groups.join(' · ') }) : null,
+              info.id ? h(KV, { k: '备份 ID', v: h('span', { className: 'wbx-mono' }, info.id) }) : null),
+            h('p', { className: 'wbx-muted' },
+              '备份包里的账号凭证与 API Key 应私下保管；恢复需要在网关原看板的「设置 → 系统与维护」里导入，本面板只负责导出。'),
+          )
+        })()
+      : null,
+
+    // ================= 手动更新说明 =================
+    h(Card, { title: '手动更新（网关更新链不可用时）' },
+      h('ol', { className: 'wbx-steps' },
+        h('li', null, '在发布页下载 ', h('code', null, str(updateData.portableZip) || 'workbuddy2api-hub-vX.Y.Z.zip'), ' 与 ', h('code', null, 'SHA256SUMS'), '。'),
+        h('li', null, '先在校验文件里核对压缩包的 SHA-256，不匹配就不要解压。'),
+        h('li', null, '在「设置 → 网关进程」里点「停止网关」，再解压覆盖网关目录（保留 ', h('code', null, 'accounts/'), ' 与 ', h('code', null, 'usage/'), ' 不变）。'),
+        h('li', null, '回到本页点「启动网关」；版本对不上就点「立即检查」重读一次。')),
+      h('p', { className: 'wbx-muted' },
+        '本插件不下载、不解压、不覆盖任何文件：安装与回退都由网关自己的 updater 完成，这一步只是网关确实不可用时的兜底。')),
+  )
+}
+
+/** A one-line verdict once the gateway reports a finished task. */
+function installationResult(state, gatewayVersion, discoveredVersion) {
+  const text = str(state)
+  if (text === 'succeeded') {
+    if (gatewayVersion && discoveredVersion && gatewayVersion === discoveredVersion) {
+      return h('p', { className: 'wbx-muted' }, `网关心跳已报告 ${gatewayVersion}，更新完成。`)
+    }
+    return h('p', { className: 'wbx-muted' }, '网关报告安装完成；等心跳刷新后本页会显示新版本。')
+  }
+  if (text === 'restored' || text === 'rolled_back') return h('p', { className: 'wbx-muted' }, '已恢复到保留的备份版本。')
+  if (text === 'failed') return h('p', { className: 'wbx-muted' }, '任务失败：网关会保留原文件或自动回退，详见任务消息与日志页。')
+  return null
 }
 
     // ===== src/client/08-shell.js =====
@@ -4787,6 +7101,7 @@ const TABS = [
   { id: 'automation', label: '自动化' },
   { id: 'settings', label: '设置' },
   { id: 'logs', label: '日志' },
+  { id: 'update', label: '更新' },
 ]
 
 /** Shown while the gateway is unreachable or the panel password is wrong. */
@@ -4897,12 +7212,20 @@ function HubPanel(props) {
   const health = obj(gateway.health)
   const config = obj(statusData.config)
   const pollSeconds = num(config.pollSeconds) || 15
+  /** Discovery is the plugin's own route, so it rides along in `/status`. */
+  const update = obj(statusData.update)
+  const updatePending = update.updateAvailable === true
+    ? str(update.latestVersion)
+    : ''
 
   const ready = gateway.reachable === true && gateway.authenticated === true
 
   const shared = {
     pollSeconds,
     onConfigChange: () => setConfigVersion(v => v + 1),
+    // Cross-tab jumps (e.g. 自动化 → 更新) go through the shell that owns the tab
+    // state, instead of a module guessing at another module's URL or scroll anchor.
+    onOpenTab: id => setTab(id),
     // The realm currently in view is ONE value shared by 总览 and 网关: choosing a
     // realm card on the overview is what decides which catalog the gateway page
     // shows, so the two can never disagree.
@@ -4916,6 +7239,11 @@ function HubPanel(props) {
   // things a user needs in order to fix an unreachable gateway.
   if (tab === 'settings') {
     body = h(SettingsModule, shared)
+  } else if (tab === 'update') {
+    // 更新 also stays reachable without a panel session: release discovery is the
+    // plugin's own route, and "the gateway is down, is there a newer build that
+    // fixes it?" is a question the user asks precisely then.
+    body = h(UpdatesModule, shared)
   } else if (!ready) {
     body = h(ConnectGate, { status: statusData, onConnected: () => { void status.reload(); setConfigVersion(v => v + 1) } })
   } else if (tab === 'overview') {
@@ -4949,6 +7277,18 @@ function HubPanel(props) {
           gateway.reachable ? (gateway.authenticated ? '在线' : '未登录') : '离线'),
         realmText ? h(Chip, null, realmText) : null,
         accountText ? h(Chip, null, accountText) : null,
+        // A release the user may want is worth one chip in the header; the 更新 tab
+        // carries the detail. Clicking it opens that tab rather than doing anything.
+        updatePending
+          ? h('button', {
+              type: 'button',
+              className: 'wbx-chip-btn',
+              title: `有新版本 ${updatePending}：打开「更新」页查看发布说明并安装`,
+              // A trailing arrow + the word 查看 make it read as a jump, not as a
+              // status the user is supposed to interpret.
+              onClick: () => setTab('update'),
+            }, `可更新 ${updatePending} →`)
+          : null,
         h(Btn, { mini: true, variant: 'quiet', busy: status.loading, onClick: () => status.reload() }, '刷新'),
       ),
     ),
@@ -4960,7 +7300,7 @@ function HubPanel(props) {
         className: 'wbx-tab',
         'data-active': tab === item.id ? 'true' : 'false',
         'aria-selected': tab === item.id ? 'true' : 'false',
-        disabled: !ready && item.id !== 'settings' && item.id !== 'overview',
+        disabled: !ready && item.id !== 'settings' && item.id !== 'overview' && item.id !== 'update',
         onClick: () => setTab(item.id),
       }, item.label))),
     h('div', { className: 'wbx-body' }, body),

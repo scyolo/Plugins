@@ -85,10 +85,43 @@ function welfareTotal(rows, realm) {
     .reduce((sum, row) => sum + num(row.size), 0)
 }
 
+/**
+ * How many more days the growth streak needs for its next tier, or null.
+ *
+ * `summary` carries `tiers` (7d/14d/28d) but not the upstream
+ * `next_tier_remaining`; deriving it from the tier list keeps the tile honest
+ * without guessing at the gateway's internal field names.
+ */
+function firstTierRemaining(summary, days) {
+  if (days === null || days === undefined) return null
+  const tiers = arr(obj(summary).tiers)
+    .map(row => num(obj(row).days))
+    .filter(value => Number.isFinite(value) && value > 0)
+    .sort((a, b) => a - b)
+  const next = tiers.find(value => value > days)
+  return next === undefined ? null : next - days
+}
+
+/**
+ * The label of the next unredeemed tier ("7d" / "14d" / "28d"), or '首档'.
+ *
+ * Tiers come from `summary.tiers` as `{tier, days, ...}`; sorting by `days` and
+ * taking the first one above the current streak gives the tier the sub-line is
+ * counting towards, so it names the real tier instead of a hard-coded guess.
+ */
+function firstTierLabel(summary, days) {
+  if (days === null || days === undefined) return '首档'
+  const next = arr(obj(summary).tiers)
+    .map(row => ({ label: str(obj(row).tier), days: num(obj(row).days) }))
+    .filter(item => Number.isFinite(item.days) && item.days > days)
+    .sort((a, b) => a.days - b.days)[0]
+  return next && next.label ? `${next.label}` : '首档'
+}
+
 /** A big labelled tile, used across all sections. */
 function AutoTile(props) {
   const p = props || {}
-  return h('div', { className: 'wbx-auto-tile', 'data-tone': p.tone || undefined },
+  return h('div', { className: 'wbx-auto-tile', 'data-tone': p.tone || undefined, title: p.title || undefined },
     h('p', { className: 'wbx-auto-tile-k' }, p.label || ''),
     h('div', { className: 'wbx-auto-tile-v', 'data-tone': p.tone || undefined }, p.value),
     p.sub ? h('p', { className: 'wbx-auto-tile-s' }, p.sub) : null)
@@ -137,7 +170,10 @@ function catTravelState(travel) {
     } else {
       parts.push('预计稍后归来')
     }
-    if (str(t.location)) parts.push(`目的地 ${str(t.location)}`)
+    // `location` is an object ({id, code, name, duration_hours}) on the current
+    // gateway, not a string — `str(object)` stringifies it to "[object Object]".
+    const place = str(obj(t.location).name) || str(t.location)
+    if (place && place !== '[object Object]') parts.push(`目的地 ${place}`)
     return { label: '旅行中', tone: 'accent', detail: parts.join(' · '), buttonHint: '查看到达并结算' }
   }
   if (t.daily_limit_reached === true) {
@@ -222,7 +258,6 @@ function AutomationModule(props) {
   const accounts = useLoader(async () => (await gwData('/accounts', { query: { realm: 'all' } })).payload, [], pollMs * 3)
   const grants = useLoader(async () => (await gwData('/accounts/credits/grants')).payload, [], pollMs * 10)
   const settings = useLoader(async () => (await gwData('/settings')).payload, [], pollMs * 10)
-  const updates = useLoader(async () => (await gwData('/updates')).payload, [], pollMs * 12)
 
   const schedulerData = obj(scheduler.data)
   const dailyChat = obj(schedulerData.daily_chat)
@@ -262,6 +297,92 @@ function AutomationModule(props) {
   const unforgeableCount = taskRows
     .filter(row => obj(row).unforgeable === true && str(obj(row).status) !== 'claimed')
     .length
+
+  // --- 连续登录天数：两套不同的口径，必须分开显示 -----------------------------
+  //
+  // These are two independent programs, and conflating them is how this number went
+  // wrong in both directions:
+  //
+  //   成长计划连登  `/tasks.summary.streak_days` — the growth system's own streak. It
+  //                is what the 7d/14d/28d 连登档位 is redeemed against, so the tier
+  //                status and this number must come from the same snapshot. 0 really
+  //                does mean "no growth streak"; it is not a failure placeholder
+  //                (verified: the gateway logs no `growth/streak query failed`, and
+  //                the per-account energy in the same payload differs — 0/8/3/8 — so
+  //                the growth endpoints answered).
+  //   加油站签到连签 `credits.checkin.streak_days` on `GET /accounts` — the Buddy
+  //                加油站 sign-in streak, a different reward program. It is the
+  //                number a user recognises from "连续 43 天", and it never belongs in
+  //                the 连登档位 tile.
+  //
+  // So both are shown, each labelled for what it measures. Neither is ever hidden: an
+  // account without a check-in snapshot yields null and simply drops out of the
+  // per-account breakdown.
+  const checkinStreakRows = allAccounts
+    // This card is 国内版每日福利 — the growth rewards are CN-only, and an intl account
+    // that happens to carry a streak must not inflate the number shown here.
+    .filter(row => str(obj(row).realm) === 'cn')
+    .map(row => {
+      const account = obj(row)
+      const checkin = obj(obj(account.credits).checkin)
+      const days = Number(checkin.streak_days)
+      return {
+        uid: str(account.uid),
+        name: str(account.nickname) || shortId(account.uid) || '账号',
+        days: Number.isFinite(days) && days >= 0 ? days : null,
+      }
+    })
+    .filter(item => item.days !== null)
+    .sort((a, b) => b.days - a.days)
+
+  /** The account the task scope points at, when it is a single account. */
+  const scoped = taskAccount !== 'all'
+  const checkinScope = scoped
+    ? checkinStreakRows.find(item => item.uid === taskAccount) || null
+    : null
+  const checkinMax = checkinStreakRows.length > 0 ? checkinStreakRows[0].days : null
+  const checkinStreakValue = scoped
+    // A scoped account with no snapshot must read as unknown — falling back to the
+    // pool maximum here would attribute another account's streak to this one.
+    ? (checkinScope ? `${fmtInt(checkinScope.days)} 天` : '—')
+    : (checkinMax === null ? '—' : `最长 ${fmtInt(checkinMax)} 天`)
+  const checkinStreakSub = scoped
+    ? (checkinScope ? '该账号的 Buddy 加油站签到连签' : '该账号还没有签到快照（刷新积分后出现）')
+    : (checkinStreakRows.length > 0
+        ? `账号间：${checkinStreakRows.map(item => fmtInt(item.days)).join(' / ')}`
+        : '账号还没有签到快照（刷新积分后出现）')
+  const checkinStreakTitle = checkinStreakRows.length > 0
+    ? checkinStreakRows.map(item => `${item.name}: ${fmtInt(item.days)} 天`).join('\n')
+    : undefined
+
+  /**
+   * 成长计划连登 — the growth system's own streak, from `/tasks.summary`.
+   *
+   * It resets with the calendar month (the upstream payload carries
+   * `month_total_days` and `remaining_days`, and on 2026-12-01 it read
+   * `days: 1, month_total_days: 1` while the 热度图 still held 24 straight days of
+   * activity). So a small number here is expected on the 1st of a month — it is not
+   * lost data, and the tile says so instead of leaving the user to guess.
+   *
+   * A 23-day streak the user remembers is the OTHER program:
+   * `加油站签到连签` (credits.checkin.streak_days), shown beside it.
+   */
+  const growthStreak = summary.streak_days === undefined || summary.streak_days === null
+    ? null
+    : num(summary.streak_days)
+  const growthTierRemaining = firstTierRemaining(summary, growthStreak)
+  const nextTierLabel = firstTierLabel(summary, growthStreak)
+  const monthStart = new Date()
+  const isEarlyMonth = monthStart.getDate() <= 3
+  const growthStreakSub = growthStreak === null
+    ? '网关未报告'
+    : (growthTierRemaining !== null && growthTierRemaining > 0
+        ? `再连登 ${fmtInt(growthTierRemaining)} 天解锁 ${nextTierLabel} 连登奖励`
+        : '已解锁连登档位，可在「连登管家与抽奖」兑换')
+  /** Only shown in the first days of a month, where a reset is the likely reading. */
+  const growthStreakTitle = isEarlyMonth
+    ? '成长计划连登按自然月重新计数：每月 1 日起从 0 开始，上月的天数不会延续到这里。\n跨月不清零的连续签到天数见旁边的「加油站签到连签」。'
+    : 'WorkBuddy 成长计划连续登录活跃天数；达到 7/14/28 天可兑换连登奖励。'
 
   const accountScope = taskAccount === 'all' ? {} : { uid: taskAccount }
   const reloadAll = [tasks.reload, scheduler.reload, accounts.reload, grants.reload]
@@ -531,9 +652,23 @@ function AutomationModule(props) {
             : (str(grants.data && grants.data.fetched_iso) ? `快照于 ${str(grants.data.fetched_iso)}` : null),
         }),
         h(AutoTile, {
-          label: '当前连续登录天数',
-          value: summary.streak_days !== undefined ? `${fmtInt(summary.streak_days)} 天` : '—',
-          sub: 'WorkBuddy 成长计划',
+          label: '成长计划连登天数',
+          tone: growthStreak !== null && growthStreak > 0 ? 'accent' : undefined,
+          // The growth system's own streak: the number the 连登档位 below is redeemed
+          // against. It resets with the calendar month, so a small value on the 1st
+          // is normal — the title explains that rather than leaving it unexplained.
+          value: growthStreak === null ? '—' : `${fmtInt(growthStreak)} 天`,
+          sub: growthStreakSub,
+          title: growthStreakTitle,
+        }),
+        h(AutoTile, {
+          label: '加油站签到连签',
+          tone: checkinMax === null ? undefined : 'accent',
+          value: checkinStreakValue,
+          sub: checkinStreakSub,
+          // The full per-account list is one hover away: "最长 53 天" alone would
+          // hide the account that is about to lose its streak.
+          title: checkinStreakTitle,
         }),
         h(AutoTile, {
           label: '补签卡余额',
@@ -557,6 +692,9 @@ function AutomationModule(props) {
         }),
         h(AutoTile, {
           label: '连登档位',
+          // Statuses come straight from the same growth snapshot as 成长计划连登天数
+          // above, so "locked" is a fact about that program rather than a rendering
+          // fallback.
           value: arr(summary.tiers).length > 0
             ? arr(summary.tiers).map(row => {
                 const item = obj(row)
@@ -671,37 +809,19 @@ function AutomationModule(props) {
     ),
 
     // ================= 版本与更新 =================
+    // One pointer, not a second version card. This page used to read the gateway's
+    // own `/updates`, which on an older portable build answers `HTTP 404` for a
+    // repository that no longer exists — showing that answer here would contradict
+    // the 更新 page, which asks GitHub directly and knows better. The 更新 tab owns
+    // version state; this card only says where to look.
     h(Card, { title: '版本与更新' },
-      updates.error ? h(Notice, { tone: 'bad' }, updates.error) : null,
-      updates.data
-        ? h('div', null,
-            h(KV, { k: '当前版本', v: str(updates.data.current_version) || '—' }),
-            h(KV, { k: '最新版本', v: str(updates.data.latest_version) || '—' }),
-            h(KV, {
-              k: '可更新',
-              v: updates.data.update_available
-                ? h(Pill, { tone: 'warn' }, '有新版本')
-                : h(Pill, { tone: 'ok' }, '已是最新'),
-            }),
-            h(KV, { k: '上次检查', v: str(updates.data.last_success) || str(updates.data.last_attempt) || '—' }),
-            str(updates.data.last_error)
-              ? h(KV, { k: '上次错误', v: h('span', { style: { color: 'var(--wbx-bad)' } }, str(updates.data.last_error)) })
-              : null,
-            h('div', { className: 'wbx-row' },
-              h(Btn, {
-                mini: true,
-                busy: busy === '检查更新',
-                onClick: () => act('检查更新', '/updates/check', {}, [updates.reload]),
-              }, '立即检查'),
-              str(updates.data.release_url)
-                ? h('a', {
-                    className: 'wbx-btn wbx-btn--quiet wbx-btn--mini',
-                    href: str(updates.data.release_url),
-                    target: '_blank',
-                    rel: 'noreferrer',
-                  }, '发布页 ↗')
-                : null))
-        : (updates.loading ? h(Skeleton, { rows: 3 }) : h(Empty, null, '网关未报告版本信息')),
-    ),
+      h('p', { className: 'wbx-muted' },
+        '网关版本、发布说明、检查 / 安装 / 回退与数据备份都在「更新」页统一处理。'),
+      h('div', { className: 'wbx-row' },
+        h(Btn, {
+          mini: true,
+          variant: 'quiet',
+          onClick: () => p.onOpenTab && p.onOpenTab('update'),
+        }, '打开「更新」页'))),
   )
 }

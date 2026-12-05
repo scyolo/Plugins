@@ -129,6 +129,11 @@ const CSS = `
 .wbx-pill[data-tone="bad"] .wbx-pill-dot{background:var(--wbx-bad)}
 .wbx-pill[data-tone="idle"]{border-color:var(--wbx-border);background:var(--wbx-surface-inset)}
 .wbx-pill[data-tone="idle"] .wbx-pill-dot{background:var(--wbx-idle)}
+/* "In progress" needs its own tone: without it an unmatched data-tone falls through
+   to the base rule, which is the green success pill — a running install would read
+   as a finished one. */
+.wbx-pill[data-tone="accent"]{border-color:color-mix(in srgb,var(--wbx-accent) 38%,var(--wbx-border));background:color-mix(in srgb,var(--wbx-accent) 9%,var(--wbx-surface-card))}
+.wbx-pill[data-tone="accent"] .wbx-pill-dot{background:var(--wbx-accent)}
 .wbx-chip{display:inline-flex;align-items:center;gap:4px;height:19px;padding:0 6px;border-radius:6px;border:1px solid var(--wbx-border);background:var(--wbx-surface-inset);color:var(--wbx-text-2);font-size:10.5px;font-weight:500;white-space:nowrap;font-variant-numeric:tabular-nums;max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .wbx-chip[data-tone="ok"]{border-color:color-mix(in srgb,var(--wbx-ok) 32%,var(--wbx-border));background:color-mix(in srgb,var(--wbx-ok) 8%,var(--wbx-surface-card));color:var(--wbx-ok)}
 .wbx-chip[data-tone="warn"]{border-color:color-mix(in srgb,var(--wbx-warn) 32%,var(--wbx-border));background:color-mix(in srgb,var(--wbx-warn) 8%,var(--wbx-surface-card));color:var(--wbx-warn)}
@@ -443,6 +448,37 @@ const CSS = `
 .wbx-auto-check-title{font-size:12.5px;font-weight:600;color:var(--wbx-text)}
 .wbx-auto-check-state{font-style:normal;font-size:11.5px;color:var(--wbx-text-2)}
 .wbx-auto-check-state[data-on="true"]{color:var(--wbx-ok)}
+
+/* ---- 更新页 ---- */
+/* The version card is the one place a "have / want" pair is a sentence, not a
+   table row: the two numbers are the whole message, so they get their own
+   scale and an arrow between them. */
+.wbx-update-pair{display:flex;align-items:center;gap:12px;flex-wrap:wrap;min-width:0;padding:11px 13px;border:1px solid var(--wbx-border);border-radius:11px;background:var(--wbx-surface-inset)}
+.wbx-update-version{display:flex;flex-direction:column;gap:2px;min-width:0}
+.wbx-update-version-k{font-size:10.5px;color:var(--wbx-text-2);letter-spacing:.02em}
+.wbx-update-version-v{font-size:20px;font-weight:700;line-height:1.15;font-variant-numeric:tabular-nums;color:var(--wbx-text);overflow-wrap:anywhere}
+.wbx-update-version-v[data-tone="accent"]{color:var(--wbx-accent)}
+.wbx-update-version-v[data-tone="warn"]{color:var(--wbx-warn)}
+.wbx-update-version-v[data-tone="idle"]{color:var(--wbx-text-2)}
+.wbx-update-arrow{font-size:16px;color:var(--wbx-text-2);flex:0 0 auto}
+.wbx-update-headline{margin:0;font-size:12px;color:var(--wbx-text-2);line-height:1.6}
+/* Release notes are plain text (white-space:pre-wrap): the gateway's changelog
+   is markdown and rendering it would need a parser this bundle does not ship. */
+.wbx-update-notes{margin:0;padding:10px 12px;border:1px solid var(--wbx-border);border-radius:10px;background:var(--wbx-surface-inset);max-height:260px;overflow:auto;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;line-height:1.7;color:var(--wbx-text);white-space:pre-wrap;overflow-wrap:anywhere}
+.wbx-update-link{font-size:12px;color:var(--wbx-accent);text-decoration:none;border-bottom:1px dashed color-mix(in srgb,var(--wbx-accent) 45%,transparent);overflow-wrap:anywhere}
+.wbx-update-link:hover{border-bottom-style:solid}
+.wbx-update-link:focus-visible{outline:2px solid var(--wbx-accent);outline-offset:2px}
+.wbx-update-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px;min-width:0}
+.wbx-update-row[data-current="true"]{background:color-mix(in srgb,var(--wbx-accent) 7%,var(--wbx-surface-card))}
+.wbx-steps{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--wbx-text-2);line-height:1.65}
+.wbx-steps b{color:var(--wbx-text);font-weight:600}
+.wbx-steps code,.wbx-mono-strong{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;color:var(--wbx-text)}
+/* A header chip that is also a jump link: it must look like the chips beside it
+   and still read as clickable, so it keeps the chip frame and only gains a
+   pointer + hover outline. */
+.wbx-chip-btn{cursor:pointer;font:inherit;font-size:11px;line-height:1.5;border:1px solid color-mix(in srgb,var(--wbx-warn) 42%,var(--wbx-border));background:color-mix(in srgb,var(--wbx-warn) 8%,var(--wbx-surface-card));color:var(--wbx-warn);padding:1px 7px;border-radius:999px;white-space:nowrap}
+.wbx-chip-btn:hover{background:color-mix(in srgb,var(--wbx-warn) 16%,var(--wbx-surface-card))}
+.wbx-chip-btn:focus-visible{outline:2px solid var(--wbx-warn);outline-offset:2px}
 `
 
 

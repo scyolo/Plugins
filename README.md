@@ -6,4 +6,9 @@
 
 | 插件 | 版本 | 说明 | 目录 |
 |---|---|---|---|
-| dsh-workbuddy-hub | 0.1.0 | DeepSeek Harness 左侧栏的 WorkBuddy 网关控制台（总览 / 网关 / 账号 / 用量 / 自动化 / 设置 / 日志） | [`dsh-workbuddy-hub/`](dsh-workbuddy-hub/) |
+| dsh-workbuddy-hub | 0.4.2 | DeepSeek Harness 左侧栏的 WorkBuddy 网关控制台（总览 / 网关 / 账号 / 用量 / 自动化 / 设置 / 日志 / 更新），含模型倍率与免费优先路由、版本更新模块 | [`dsh-workbuddy-hub/`](dsh-workbuddy-hub/) |
+
+## 关于仓库内容
+
+仓库里只有插件源码与构建产物，不含任何凭据。运行期数据（网关面板密码、令牌、
+账号文件、模型倍率快照）全部保存在使用者的 `$DSH_HOME/workbuddy-hub/` 下，不在本仓库中。

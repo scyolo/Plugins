@@ -105,6 +105,19 @@ function fmtClock(v) {
   } catch { return '—' }
 }
 
+/**
+ * An ISO-8601 timestamp rendered in local time, or '—'.
+ *
+ * The update routes report ISO strings (they are JSON, not the gateway's epoch
+ * seconds), and printing one verbatim would put `2026-11-30T09:54:56Z` next to
+ * local-time values on every other page.
+ */
+function fmtIso(v) {
+  const text = str(v)
+  if (!text) return '—'
+  return fmtTime(text)
+}
+
 /** "3 分钟前" style relative text from epoch seconds. */
 function fmtAgo(v) {
   if (v === null || v === undefined || v === '') return '—'
@@ -174,6 +187,29 @@ function pick(source, ...keys) {
   return undefined
 }
 
+/**
+ * How soon this account's soonest credit package expires, in hours.
+ *
+ * The balance snapshot carries `earliest_expiring.days_left`, which the upstream
+ * rounds to 0.1 day; v2.3.5 added `expiringSeconds`, computed from `expire_time`
+ * at the moment the account was selected. Prefer the exact figure and fall back
+ * to the rounded one so an older gateway still gets a badge.
+ */
+function expiringHours(account) {
+  const a = obj(account)
+  const exact = Number(a.expiringSeconds)
+  if (Number.isFinite(exact) && exact > 0) return exact / 3600
+  const days = Number(obj(obj(a.credits).earliest_expiring).days_left)
+  if (Number.isFinite(days) && days > 0) return days * 24
+  return 0
+}
+
+/** The window the gateway counts as "soon", in days, when it reports one. */
+function expiringWindowDays(account) {
+  const days = Number(obj(account).expiringWindowDays)
+  return Number.isFinite(days) && days > 0 ? days : 7
+}
+
 // ---------------------------------------------------------------------------
 // account health
 // ---------------------------------------------------------------------------
@@ -194,6 +230,12 @@ function accountState(account) {
   const a = obj(account)
   const expiresIn = str(a.expiresIn)
   const isTokenBad = a.tokenExpired === true || expiresIn === 'expired'
+  // `nonRenewable` / `refreshRevoked` arrived with the gateway's invalid_grant
+  // diagnosis (v2.3.3): the refresh token was rotated away by another machine,
+  // so re-reading credentials cannot help — only a fresh sign-in can. Leaving it
+  // out of the precedence would paint such an account green until its access
+  // token happened to expire.
+  const isNonRenewable = a.nonRenewable === true || a.refreshRevoked === true
   const left = seconds => fmtDuration(seconds)
 
   if (a.accountBanned === true) return { tone: 'bad', label: '账号封禁', rank: 9, title: '上游已封禁该账号（403 / code 11140），已停止派发与自动任务。官方申诉解封后请在面板手动启用。' }
@@ -203,6 +245,12 @@ function accountState(account) {
       : { tone: 'idle', label: '已停用', rank: 7 }
   }
   if (isTokenBad) return { tone: 'bad', label: '凭证失效', rank: 8, title: '登录凭证已失效（上游返回 401 或已过期），请重新登录' }
+  if (isNonRenewable) return {
+    tone: 'bad',
+    label: '不可续期',
+    rank: 8,
+    title: 'refresh token 已被上游吊销（常见原因：同一账号在多台机器或与官方客户端同时续期）。重新扫码登录才会恢复；自动刷新不会成功。',
+  }
   if (a.reserveBlocked === true) return { tone: 'warn', label: '保留积分', rank: 4 }
   if (a.dailyLimitBlocked === true) return { tone: 'warn', label: '日限额', rank: 4, title: `今日已用 ${fmtCompact(a.dailyTokensToday)} / ${fmtCompact(a.dailyTokenLimit)} token，暂停接单（本地 0 点恢复）` }
   if (a.creditLimitReached === true) return { tone: 'warn', label: '积分限额', rank: 4, title: `今日已消费 ${fmtCredits(a.dailyCreditsToday)} / ${fmtCredits(a.dailyCreditLimit)} 积分，仅免费模型可用` }
@@ -304,6 +352,127 @@ async function gwData(path, options) {
   return { ...result, payload: obj(result.data) }
 }
 
+// ---------------------------------------------------------------------------
+// update discovery — the plugin's own routes, not the gateway's
+//
+// The panel asks its Host half whether a newer gateway release exists, because
+// the gateway's own check answers with the repository baked into its build (older
+// portable packages point at one that no longer exists and report HTTP 404). These
+// three calls are what the 更新 page drives; the *install* step still belongs to
+// the gateway, and is issued through the ordinary `/call` passthrough.
+// ---------------------------------------------------------------------------
+
+/** Current answer + the gateway build it was compared against. */
+async function fetchUpdate() {
+  const { data } = await hostFetch('/update', { headers: { Accept: 'application/json' } })
+  if (data.ok !== true) throw new Error(str(data.error) || '更新状态读取失败')
+  return data
+}
+
+/** Run one discovery now; ignores both windows because a click asked for it. */
+async function checkUpdate() {
+  const { data } = await postJson('/update/check', {})
+  if (data.ok !== true) throw new Error(str(data.error) || '检查更新失败')
+  return obj(data.update)
+}
+
+/**
+ * Read the free-first routing plan (Host computes it from upstream prices).
+ */
+async function fetchModelRouting() {
+  const { data } = await hostFetch('/model-routing', { headers: { Accept: 'application/json' } })
+  if (data.ok !== true) throw new Error(str(data.error) || '模型路由读取失败')
+  return data
+}
+
+/**
+ * Apply a candidate order to the gateway's daily-activity setting.
+ *
+ * `models: []` clears the key and hands choice back to the gateway's automatic
+ * mode. The order is used verbatim by the gateway (`daily_chat_models`), which is
+ * the only way to guarantee "free first, paid only as fallback".
+ */
+async function applyModelRouting(models, realm) {
+  const { data } = await postJson('/model-routing', { models: models || [], realm: realm || 'intl', apply: true })
+  if (data.ok !== true) throw new Error(str(data.error) || '应用失败')
+  return data
+}
+
+/** Persist the background switch and/or the update source. */
+async function saveUpdatePreferences(patch) {
+  const { data } = await postJson('/update/preferences', patch || {})
+  if (data.ok !== true) throw new Error(str(data.error) || '保存失败')
+  return obj(data.update)
+}
+
+/**
+ * Read the stored model-multiplier snapshot (no network on the gateway side).
+ *
+ * `/models` is a **Host** route — the Host keeps the per-exit snapshots and their
+ * diff history — so this must go through `hostFetch`, not the gateway `/call`
+ * passthrough. Reading it through the passthrough is how the panel once showed
+ * "尚未读取" with two full catalogues sitting in the snapshot.
+ */
+async function fetchModels() {
+  const { data } = await hostFetch('/models', { headers: { Accept: 'application/json' } })
+  if (data.ok !== true) throw new Error(str(data.error) || '模型倍率读取失败')
+  return data
+}
+
+/**
+ * Take a fresh reading of one or both exits.
+ *
+ * `refresh: true` also asks the gateway to re-pull its catalogue from upstream
+ * (rate limited by the gateway to once per 30s per exit). Returns the same shape
+ * as `fetchModels()` plus a `readings` array describing this pass.
+ */
+async function readModels(options) {
+  const opts = options || {}
+  const { data } = await postJson('/models', { realm: opts.realm || 'both', refresh: opts.refresh === true })
+  if (data.ok !== true) throw new Error(str(data.error) || '模型倍率读取失败')
+  return data
+}
+
+/**
+ * Ask the Host to fetch one of the gateway's file routes and hand it to the browser.
+ *
+ * `/api/workbuddy-hub/download` streams the gateway's own response (a ZIP backup or
+ * a log export) with the Host's panel session attached, so a route whose answer is
+ * not JSON is still reachable from a button. Only two routes are admitted there.
+ */
+function downloadFromGateway(pathname, query) {
+  const body = JSON.stringify({ path: pathname, query: query || {} })
+  return fetch(`${API_BASE}/download`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body,
+  }).then(async response => {
+    if (!response.ok) {
+      let reason = `HTTP ${response.status}`
+      try {
+        const data = await response.json()
+        reason = str(data.error) || reason
+      } catch { /* not JSON: keep the status */ }
+      throw new Error(reason)
+    }
+    const disposition = response.headers.get('Content-Disposition') || ''
+    const match = /filename="?([^";]+)"?/i.exec(disposition)
+    const fallback = pathname.split('/').filter(Boolean).pop() || 'download'
+    const name = match ? match[1] : `${fallback}.bin`
+    return response.blob().then(blob => {
+      const url = URL.createObjectURL(blob)
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.download = name
+      document.body.appendChild(anchor)
+      anchor.click()
+      anchor.remove()
+      setTimeout(() => URL.revokeObjectURL(url), 2000)
+      return { name, bytes: blob.size }
+    })
+  })
+}
+
 /**
  * POST one panel action and interpret the gateway's reply convention.
  *
@@ -327,6 +496,21 @@ async function gwAction(path, body) {
 function actionNotice(label, outcome) {
   if (!outcome.ok) return { tone: 'bad', text: `${label}失败：${outcome.message}` }
   return { tone: 'ok', text: outcome.message ? `${label}：${outcome.message}` : `${label}已完成` }
+}
+
+/**
+ * The "served by a fallback model" marker, when the gateway reports one.
+ *
+ * `fallback_from` arrived with the model-6004 ladder (v2.3.3): the request asked
+ * for one model and was answered by another. Without the marker the request list
+ * credits the cheaper model that actually ran, and the reader has no way to see
+ * the substitution — which is exactly the fact a debugging reader is looking for.
+ */
+function fallbackNote(row) {
+  const item = obj(row)
+  const from = str(item.fallback_from)
+  if (!from) return null
+  return { from, to: str(item.model) || '—', label: `降级自 ${from}` }
 }
 
 // ---------------------------------------------------------------------------
