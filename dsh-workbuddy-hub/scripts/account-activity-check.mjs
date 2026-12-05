@@ -45,9 +45,19 @@ check(!/成长计划·无本地记录/.test(source),
 
 // ---- 2. unit: the per-realm field mapping --------------------------------
 // Pull the two helpers out and exercise them without React.
-const start = source.indexOf('/**\n * Whether a realm runs the Buddy')
-const end = source.indexOf('/** The 签到与活跃记录 list. */')
-if (start < 0 || end < 0) {
+//
+// The anchors must not depend on line endings: a Windows checkout turns the file
+// into CRLF, so searching for a literal "/**\n" fails on exactly the machine the
+// plugin is developed on. Find the phrase, then back up to the comment opener.
+const findBlockStart = (text, phrase) => {
+  const at = text.indexOf(phrase)
+  if (at < 0) return -1
+  const opener = text.lastIndexOf('/**', at)
+  return opener < 0 ? at : opener
+}
+const start = findBlockStart(source, 'Whether a realm runs the Buddy')
+const end = findBlockStart(source, 'The 签到与活跃记录 list.')
+if (start < 0 || end < 0 || end <= start) {
   console.log('ACCOUNT ACTIVITY CHECK FAILED — could not locate the helpers in 05-accounts.js')
   process.exit(1)
 }

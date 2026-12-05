@@ -117,7 +117,11 @@ check(/function isBenefitRoute\(/.test(accounts),
 // upstream call per account, for a balance that cannot have moved.
 {
   const fn = accounts.slice(accounts.indexOf('function settleTargets('))
-  const body = fn.slice(0, fn.indexOf('\n}') + 2)
+  // End of the function, line-ending agnostic: a CRLF checkout makes a literal
+  // "\n}" search miss and the slice then runs to the end of the file, silently
+  // weakening every assertion below it.
+  const endMatch = fn.match(/\r?\n\}/)
+  const body = endMatch ? fn.slice(0, endMatch.index + endMatch[0].length) : fn
   for (const route of ['/accounts/set', '/accounts/test', '/accounts/delete', '/accounts/refresh']) {
     check(!body.includes(`'${route}'`), `05-accounts.js: settleTargets() must not refresh for ${route}`)
   }
