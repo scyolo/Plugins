@@ -1,0 +1,39 @@
+# Local credentials and host configuration
+.env*
+.npmrc
+*secrets*.json*
+credentials*.json*
+accounts*.json*
+auth.json*
+gateway.json*
+*.key
+*.pem
+*.p12
+*.pfx
+*.crt
+
+# Magpie and workbench runtime data
+magpie-suite/
+session/
+state.json*
+runs-index.json*
+runs/
+bank/
+data/
+*.db
+*.sqlite*
+*.jsonl
+
+# Local builds, caches and backups
+node_modules/
+.cache/
+coverage/
+dist/
+tmp/
+*.zip
+*.tgz
+*.log
+*.tmp
+*.bak
+*.old
+*~
