@@ -1,0 +1,5 @@
+# Auto detect text files and perform LF normalization
+* text=auto
+
+# Preserve the original bytes checked by the SDK integrity test.
+/vendor/lmfpd-sdk/index.js -text whitespace=cr-at-eol
