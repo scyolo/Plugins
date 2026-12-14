@@ -332,8 +332,9 @@ function rollover(items, options, stats) {
   stats.userTurnsBefore = userIndexes.length
   stats.userTurnsAfter = userIndexes.length
   const groups = callGroups(items)
-  const existingCheckpoints = checkpointCount(items)
-  const modelOverLimit = modelIndexes.length + existingCheckpoints >= options.maxModelTurns
+  const modelItemsForThreshold = modelIndexes.length + checkpointCount(items)
+  stats.modelItemsForThreshold = modelItemsForThreshold
+  const modelOverLimit = modelItemsForThreshold >= options.maxModelTurns
   const userOverLimit = userIndexes.length >= options.maxModelTurns
   if (!modelOverLimit && !userOverLimit && !stats.archiveBoundary) {
     stats.epoch = 0
@@ -348,7 +349,7 @@ function rollover(items, options, stats) {
   let modelEpoch = 0
   let modelCutoff = 0
   if (modelOverLimit) {
-    modelEpoch = Math.floor((modelIndexes.length + existingCheckpoints - M) / step) + 1
+    modelEpoch = Math.floor((modelItemsForThreshold - M) / step) + 1
     const targetArchived = Math.min(Math.max(0, modelIndexes.length - K), (M - K) + (modelEpoch - 1) * step)
     modelCutoff = targetArchived < modelIndexes.length ? modelIndexes[targetArchived] : items.length
   }
@@ -523,7 +524,7 @@ export function archiveIfNeeded(body, rule) {
   if (!priorArchive && models < rule.maxModelTurns && users < rule.maxModelTurns) {
     return {kind: "diagnostic", code: "below_threshold", stats: {
       modelTurnsBefore: models, modelTurnsAfter: models, userTurnsBefore: users, userTurnsAfter: users,
-      modelItemsSentBefore: models, modelItemsSentAfter: models,
+      modelItemsForThreshold: models, modelItemsSentBefore: models, modelItemsSentAfter: models,
     }}
   }
   try {

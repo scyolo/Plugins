@@ -4,7 +4,7 @@ import { api, request } from "../api.js";
 import { state, on } from "../store.js";
 import { applyProviders, resolveLang } from "../actions.js";
 import { t } from "../i18n.js";
-import { button, confirmDialog, errorState, skeleton, toast } from "../components/ui.js";
+import { button, confirmDialog, copyText, dialog, errorState, skeleton, toast } from "../components/ui.js";
 
 const tr = (zh, en) => resolveLang() === "zh" ? zh : en;
 export function navLabel(id) {
@@ -17,7 +17,7 @@ export function navLabel(id) {
   return labels[id] || t(`nav.${id}`);
 }
 const modes = () => ({ archive: tr("滚动归档", "Archive"), native: tr("原生压缩", "Native"), off: tr("关闭", "Off") });
-const kinds = () => ({ all: tr("全部类型", "All events"), archive: tr("归档", "Archive"), native: tr("压缩", "Compaction"),
+const kinds = () => ({ all: tr("全部类型", "All events"), archive: tr("归档", "Archive"), native: tr("压缩信号", "Compaction signal"),
   skipped: tr("跳过", "Skipped"), error: tr("异常", "Error"), diagnostic: tr("诊断", "Diagnostics") });
 const link = (label, href, cls = "") => h("a", { class: `suite-link ${cls}`, href }, label, icon("arrow", 15));
 const muted = (text) => h("p", { class: "suite-note", text });
@@ -47,6 +47,35 @@ function loadConfig(root, render) {
   }
   load();
   return () => { disposed = true; release?.(); };
+}
+
+function checkinSettings(site) {
+  if (!site.checkin) return h("span", { class: "site-check suite-note", text: tr("无签到接口", "Unavailable") });
+  const label = tr("签到设置", "Check-in setup");
+  const title = `${site.name} · ${label}`;
+  return button(label, {
+    cls: "site-check", variant: "link", sm: true, icon: "calendar", aria: title,
+    onClick() {
+      const action = site.id === "openminds" ? tr("领取今日额度", "Claim daily credits") : tr("立即签到", "Check in now");
+      const url = URL.canParse(site.panelUrl) ? new URL(site.panelUrl) : null;
+      const panel = url?.protocol === "https:" && !url.username && !url.password ? site.panelUrl : "";
+      const embedded = state.params.embedded || window.self !== window.top;
+      dialog({
+        title, cls: "narrow checkin-dialog",
+        body: [
+          h("p", {}, tr(`在 Magpie「供应商」中选择 ${site.name}，登录时选「仅面板授权」，只需填写本站签发的面板 API 令牌。`,
+            `In Magpie → Providers, select ${site.name}. Choose “Panel only” and enter the panel API token issued by this site.`)),
+          h("p", {}, tr(`已授权的账号可在用量卡点击「${action}」。如需验证码，请到官网完成签到。`,
+            `Already connected? Select “${action}” on the usage card. If a CAPTCHA appears, finish on the provider’s website.`)),
+          panel && h("code", { class: "mono", text: panel }),
+        ],
+        footer: panel && [
+          button(tr("复制面板链接", "Copy panel link"), { icon: "copy", variant: embedded ? "primary" : "", onClick: () => copyText(panel, { title }) }),
+          !embedded && h("a", { class: "btn btn-primary", href: panel, target: "_blank", rel: "noopener noreferrer" }, tr("打开面板", "Open panel"), icon("arrow", 15)),
+        ],
+      });
+    },
+  });
 }
 
 export const overview = { mount(root) {
@@ -88,13 +117,13 @@ export const overview = { mount(root) {
             h("div", { class: "site-identity" }, h("i", { class: count ? "online" : "" }), h("div", {},
               h("b", { text: site.name }), h("span", { class: "suite-note mono", text: site.host }))),
             h("span", { class: `site-count ${count ? "" : "suite-note"}`, text: count ? tr(`${count} 个模型`, `${count} models`) : online ? tr("未列出", "Not listed") : tr("待同步", "Unsynced") }),
-            h("span", { class: `site-check ${site.checkin ? "" : "suite-note"}` }, site.checkin ? [icon("check", 14), tr("支持签到", "Supported")] : tr("无签到接口", "Unavailable")),
+            checkinSettings(site),
             h("a", { class: "site-rule", href: ruleUrl(site.id), "aria-label": `${site.name} · ${modes()[mode]}` }, modes()[mode], icon("right", 14)));
         }));
     };
     fill(root, metrics,
       h("div", { class: "suite-toolbar" }, title(tr("编程网关", "Coding gateways")), syncStatus, sync),
-      muted(tr("在 Magpie 的供应商页登录并查看额度。选用 API key + 面板 API 令牌后，可在支持的站点使用每日签到。", "Use Magpie’s provider page for sign-in and quota. Select API key + panel API token for daily check-in at supported sites.")), rows);
+      muted(tr("在 Magpie 的供应商页管理账号、查看额度和签到。", "Manage accounts, view quota and check in under Providers in Magpie.")), rows);
     paint();
     const off = [on("providers", paint), on("bank", paint)];
     return () => off.forEach((fn) => fn());
@@ -118,6 +147,11 @@ export const sessions = { mount(root, route) {
   return loadConfig(root, (config) => {
     const names = ruleSources(config);
     let current = route.query.get("provider");
+    // A historical provider can outlive its rule and catalog entry. Only an edit creates a draft.
+    const fromEvent = route.query.get("from") === "activity";
+    if (fromEvent && current && current !== "group" && /^[a-z0-9][a-z0-9._-]{0,127}$/.test(current) && !names.has(current)) {
+      names.set(current, current);
+    }
     if (!names.has(current)) current = names.keys().next().value;
     const drafts = new Map(config.rules.map((rule) => [rule.providerId, { ...rule }]));
     const details = h("div", { class: "rule-editor" });
@@ -259,6 +293,7 @@ export const sessions = { mount(root, route) {
     fill(root, h("div", { class: "suite-toolbar" }, title(tr("按供应商设置", "Configure each provider")), link(navLabel("activity"), "#/activity")),
       muted(tr("规则仅用于 Responses。自动切换线路时，以实际处理请求的供应商为准。", "Rules apply to Responses requests at the provider selected for each attempt.")), panel);
     draw();
+    if (fromEvent) list.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
     return on("providers", () => {
       for (const [id, name] of ruleSources(config)) names.set(id, name);
       if (details.contains(document.activeElement)) drawList();
@@ -267,23 +302,51 @@ export const sessions = { mount(root, route) {
   });
 } };
 
+const count = (n) => Number.isFinite(n) ? n.toLocaleString() : "—";
+
+function eventSummary({ total, summary }) {
+  const metrics = [
+    [tr("筛选总数", "Matching events"), total],
+    [tr("估算归档请求", "Estimated archived requests"), summary?.archivedRequests],
+    [tr("原生压缩信号", "Compaction signals"), summary?.nativeSignals],
+    [tr("请求失败", "Failed requests"), summary?.failedRequests],
+  ];
+  return h("dl", { class: "event-summary", "aria-label": tr("筛选结果汇总（所有页）", "All matching pages") },
+    metrics.map(([label, value]) => h("div", {}, h("dt", { text: label }), h("dd", { text: count(value) }))));
+}
+
+function eventProgress(item) {
+  const ratio = (value, limit) => `${count(value)} / ${count(limit || undefined)}`;
+  if (item.mode === "native") {
+    const attempts = ratio(item.attempts || undefined, item.turnLimit);
+    const labels = [tr(`请求尝试 ${attempts}`, `Attempts ${attempts}`)];
+    if (item.modelItemLimit) labels.push(tr(`模型条目上限 ${count(item.modelItemLimit)}`, `Model item limit ${count(item.modelItemLimit)}`));
+    return labels.join(" · ");
+  }
+  const models = item.modelItemsForThreshold ?? (item.modelItemsSentBefore || item.modelTurnsBefore);
+  const measured = item.modelItemsForThreshold != null || models || item.userTurnsBefore || item.code === "below_threshold";
+  const modelProgress = ratio(measured ? models : undefined, item.maxModelTurns);
+  const userProgress = ratio(measured ? item.userTurnsBefore : undefined, item.maxModelTurns);
+  return tr(`模型条目 ${modelProgress} · 用户消息 ${userProgress}`, `Model items ${modelProgress} · User messages ${userProgress}`);
+}
+
 function eventDetail(item) {
-  const count = (n) => Number.isFinite(n) ? n.toLocaleString() : "—";
   const pair = (before, after) => `${count(before)} → ${count(after)}`;
-  const rows = [
+  const rows = item.mode === "archive" ? [
     [tr("模型条目", "Model items"), pair(item.modelTurnsBefore, item.modelTurnsAfter)],
     [tr("用户消息", "User messages"), pair(item.userTurnsBefore, item.userTurnsAfter)],
-    [tr("归档条目", "Archived items"), count(item.archivedItems)],
+    [tr("本次归档条目", "Items in this archive"), count(item.archivedItems)],
     [tr("归档周期", "Epoch"), count(item.epoch)],
+    [tr("发送的模型条目", "Model items sent"), pair(item.modelItemsSentBefore, item.modelItemsSentAfter)],
+    [tr("缓存键轮换", "Cache key rotated"), item.cacheKeyRotated ? tr("是", "Yes") : tr("否", "No")],
+  ] : [];
+  rows.push(
     [tr("输入 / 输出", "Input / output"), `${count(item.usage?.input)} / ${count(item.usage?.output)}`],
     [tr("缓存 / 推理", "Cached / reasoning"), `${count(item.usage?.cached)} / ${count(item.usage?.reasoning)}`],
     [tr("缓存命中率", "Cache hit rate"), item.usage?.input ? `${(100 * item.usage.cached / item.usage.input).toFixed(1)}%` : "—"],
-    [tr("缓存键轮换", "Cache key rotated"), item.cacheKeyRotated ? tr("是", "Yes") : tr("否", "No")],
-    [tr("请求计数", "Attempts"), item.mode === "native" ? count(item.attempts) : "—"],
-    [tr("发送的模型条目", "Model items sent"), item.mode === "archive" ? pair(item.modelItemsSentBefore, item.modelItemsSentAfter) : "—"],
     [tr("耗时", "Duration"), `${count(item.durationMs)} ms`],
     [tr("事件代码", "Code"), item.code || "—"],
-  ];
+  );
   return h("dl", { class: "event-fields" }, rows.map(([label, value]) => h("div", {}, h("dt", { text: label }), h("dd", { class: "mono", text: value }))));
 }
 
@@ -296,9 +359,10 @@ export const activity = { mount(root) {
   let serial = 0;
   let revision;
   let loading = false;
+  let clearMatches;
   const main = h("section", { class: "event-main" }, skeleton(4));
   fill(root, h("div", { class: "suite-toolbar" }, title(tr("会话事件", "Session events")), link(navLabel("sessions"), "#/sessions")),
-    muted(tr("按请求中的供应商估算归档，自动切换线路后可能不同。此处仅保留处理状态、计数和用量。", "Archive estimates use the requested provider. Fallbacks may differ. Entries contain status, counts and usage.")), main);
+    muted(tr("每条记录显示当次请求的计数与阈值。归档按请求中的供应商估算，自动切换线路后可能不同。", "Each row shows the counts and thresholds for that request. Archive estimates use the requested provider. Fallbacks may differ.")), main);
   async function remove(item, total) {
     const filter = { provider, kind };
     const message = item ? `${item.provider} · ${item.time}` : `${provider || tr("所有供应商", "All providers")} · ${kinds()[kind]} · ${total}`;
@@ -311,6 +375,7 @@ export const activity = { mount(root) {
   async function load(poll = false) {
     const token = ++serial;
     loading = true;
+    if (poll !== true && clearMatches) clearMatches.disabled = true;
     try {
       const result = await request("GET", "session/events", { query: { provider, kind, page, pageSize, since: poll === true ? revision : undefined } });
       if (serial !== token || result.unchanged) return;
@@ -320,22 +385,27 @@ export const activity = { mount(root) {
       const totalPages = Math.max(1, result.totalPages);
       if (page > totalPages) { page = totalPages; return load(); }
       const ids = [...new Set([provider, ...result.providers])].filter(Boolean);
+      clearMatches = button(tr("清除筛选结果", "Delete matches"), { icon: "trash", variant: "ghost", disabled: !result.total, onClick: () => remove(null, result.total) });
       const tools = h("div", { class: "event-controls" },
         select(tr("供应商", "Provider"), [["", tr("所有供应商", "All providers")], ...ids.map((id) => [id, id])], provider, (v) => { provider = v; page = 1; load(); }),
         select(tr("类型", "Type"), Object.entries(kinds()), kind, (v) => { kind = v; page = 1; load(); }),
-        button(tr("刷新", "Refresh"), { icon: "refresh", onClick: load }),
-        button(tr("清除筛选结果", "Delete matches"), { icon: "trash", variant: "ghost", disabled: !result.total, onClick: () => remove(null, result.total) }));
+        button(tr("刷新", "Refresh"), { icon: "refresh", onClick: load }), clearMatches);
       const entries = result.items.map((item) => h("div", { class: "event-row" }, h("details", { dataset: { id: item.id }, open: expanded.has(item.id) },
-        h("summary", {}, icon("right", 15), h("b", { text: item.provider }), h("span", { text: kinds()[item.kind] || item.kind }),
-          h("span", { class: "suite-note", text: item.status === "failed" ? tr("失败", "Failed") : item.estimated ? tr("估算", "Estimated") : tr("完成", "Completed") }),
-          h("time", { class: "mono suite-note", text: new Date(item.time).toLocaleString(resolveLang() === "zh" ? "zh-CN" : "en-US") })),
-        eventDetail(item)), button("", { title: tr("删除记录", "Delete event"), icon: "trash", variant: "ghost", onClick: () => remove(item) })));
-      const pager = h("div", { class: "event-pager" }, h("span", { class: "suite-note", text: tr(`共 ${result.total} 条`, `${result.total} events`) }),
+        h("summary", {}, icon("right", 15),
+          h("span", { class: "event-heading" }, h("b", { text: item.provider }),
+            h("span", { text: item.code === "cleaned" ? tr("清理", "Cleanup") : kinds()[item.kind] || item.kind }),
+            h("span", { class: "suite-note", text: item.status === "failed" ? tr("失败", "Failed") : item.estimated ? tr("估算", "Estimated") : tr("完成", "Completed") })),
+          h("time", { class: "mono suite-note", text: new Date(item.time).toLocaleString(resolveLang() === "zh" ? "zh-CN" : "en-US") }),
+          h("span", { class: "event-progress", text: eventProgress(item) })),
+        eventDetail(item)), h("div", { class: "event-actions" },
+          h("a", { href: `${ruleUrl(item.provider)}&from=activity`, "aria-label": `${item.provider} · ${navLabel("sessions")}` }, tr("规则", "Rules")),
+          button("", { title: tr("删除记录", "Delete event"), icon: "trash", variant: "ghost", onClick: () => remove(item) }))));
+      const pager = h("div", { class: "event-pager" },
         select(tr("每页条数", "Page size"), [10, 20, 50].map(n => [String(n), tr(`${n} 条 / 页`, `${n} per page`)]), String(pageSize), (v) => { pageSize = Number(v); page = 1; load(); }),
         button("", { title: tr("上一页", "Previous"), icon: "left", disabled: page <= 1, onClick: () => { page--; return load(); } }),
         h("span", { class: "mono", text: `${page} / ${totalPages}` }),
         button("", { title: tr("下一页", "Next"), icon: "right", disabled: page >= totalPages, onClick: () => { page++; return load(); } }));
-      fill(main, tools, entries.length ? entries : h("div", { class: "suite-empty" }, icon("activity", 32), title(tr("暂无记录", "No events")),
+      fill(main, tools, eventSummary(result), entries.length ? entries : h("div", { class: "suite-empty" }, icon("activity", 32), title(tr("暂无记录", "No events")),
         muted(tr("当前筛选下没有会话事件。可在会话规则中启用常规请求诊断。", "No events match these filters. Enable routine metrics in Session rules for more detail."))), pager);
     } catch (error) {
       if (serial === token) {

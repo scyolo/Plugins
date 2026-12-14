@@ -159,8 +159,9 @@ test("check-in maps available, already claimed, expired and missing panel states
   })
   assert.equal(posts, 0)
 
+  const expired = { key: randomUUID(), metadata: { panelToken: randomUUID() } }
   await withFetch(async () => json({ error: "请先登录" }, 401), async () => {
-    const result = await plugin.auth.checkin(async () => auth)
+    const result = await plugin.auth.checkin(async () => expired)
     assert.equal(result.outcome, "failed")
     assert.match(result.message, /过期/)
     assert.notEqual(result.outcome, "done")
@@ -253,7 +254,6 @@ test("quota reads only GETs, keeps real zeros, merges dashboard and API figures 
 })
 
 test("check-in handles preconditions and recognizes 401 at POST and HTTP-200 business errors", async () => {
-  const { auth } = OpenMindsPlugin()
   const available = { claimed_today: false, available: 2 }
   for (const [state, response, expected] of [
     [{ claimed_today: false, available: 0 }, null, "inactive"],
@@ -267,6 +267,8 @@ test("check-in handles preconditions and recognizes 401 at POST and HTTP-200 bus
     [available, json({ reason: "CHECKIN_ALREADY_CLAIMED" }, 409), "done"],
     [available, json({ code: 0, data: { already_checked_in: true } }), "done"],
   ]) {
+    // Each scenario starts before a claim or a verification challenge.
+    const { auth } = OpenMindsPlugin()
     let posts = 0
     const value = await withFetch(async (_, init) => {
       if (init.method === "GET") return json(state)

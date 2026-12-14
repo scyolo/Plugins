@@ -5,6 +5,12 @@
 credentials*.json*
 accounts*.json*
 auth.json*
+plugin-auth.json*
+plugin-checkin.json*
+providers.json*
+plugins.json*
+logins.json*
+checkins/
 gateway.json*
 *.key
 *.pem

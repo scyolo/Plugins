@@ -111,6 +111,17 @@ test("archive at 80 retains the latest 24 exchanges, stable epoch and full tool 
   assert.doesNotMatch(JSON.stringify(events), /private|fixture/)
 })
 
+test("repacked history records expanded counts for both archive thresholds", async t => {
+  const dir = fixture(t)
+  const archived = (await start(request(80))).route("xingchi")
+  const { ctx } = await start(archived)
+  hooks.onResponse(reply, ctx)
+  const [event] = queryEvents(dir).items
+  assert.equal(event.modelItemsSentBefore, 25)
+  assert.equal(event.modelItemsForThreshold, 80)
+  assert.equal(event.userTurnsBefore, 80)
+})
+
 test("opaque history, unresolved references, compaction, prewarm and memory stay intact", async t => {
   fixture(t)
   for (const extra of [{ previous_response_id: "other" }, { conversation_id: "conv" },

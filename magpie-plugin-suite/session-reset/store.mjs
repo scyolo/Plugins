@@ -63,7 +63,8 @@ const metrics = ["epoch", "modelTurnsBefore", "modelTurnsAfter", "userTurnsBefor
   "archivedItems", "modelItemsSentBefore", "modelItemsSentAfter", "archiveMessagesAfter", "reasoningItems",
   "durationMs", "attempts", "turnLimit", "modelItemLimit", "maxModelTurns", "keepRecentModelTurns"]
 
-const count = value => Number.isSafeInteger(value) && value >= 0 ? value : 0
+const validCount = value => Number.isSafeInteger(value) && value >= 0
+const count = value => validCount(value) ? value : 0
 
 // Project an explicit schema on both writes and reads. Keep prompts, model names,
 // URLs, identities, keys and raw upstream error text out of the event API.
@@ -85,6 +86,8 @@ function eventData(id, entry) {
     usage: {},
   }
   for (const name of metrics) event[name] = count(entry[name])
+  // Older records only measured the request as sent, before expanding history.
+  if (validCount(entry.modelItemsForThreshold)) event.modelItemsForThreshold = entry.modelItemsForThreshold
   for (const name of ["input", "cached", "output", "reasoning"]) event.usage[name] = count(entry.usage?.[name])
   return event
 }
@@ -167,11 +170,19 @@ export function queryEvents(dataDir, query = {}) {
     providers.add(event.provider)
   }
   const filtered = all.filter(matches)
+  // The same history may be packed again on subsequent requests. Count
+  // completed requests here and keep archived item counts on individual rows.
+  const summary = { archivedRequests: 0, nativeSignals: 0, failedRequests: 0 }
+  for (const event of filtered) {
+    if (event.status === "failed") summary.failedRequests++
+    else if (event.kind === "archive" && (event.code === "archived" || (!event.code && event.archivedItems > 0))) summary.archivedRequests++
+    else if (event.kind === "native") summary.nativeSignals++
+  }
   const pageSize = Math.min(100, Math.max(1, parseInt(query.pageSize, 10) || 15))
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize))
   const page = Math.max(1, Math.min(totalPages, parseInt(query.page, 10) || 1))
   const items = filtered.slice((page - 1) * pageSize, page * pageSize)
-  return { items, total: filtered.length, page, pageSize, totalPages, providers: [...providers].sort(), counts, revision }
+  return { items, total: filtered.length, page, pageSize, totalPages, providers: [...providers].sort(), counts, summary, revision }
 }
 
 export function deleteEvent(dataDir, id) {

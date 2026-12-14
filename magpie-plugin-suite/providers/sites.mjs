@@ -4,6 +4,7 @@ export const SITES = Object.freeze({
     name: "星驰",
     baseUrl: "https://api.xingchiapi.com/v1",
     panelSite: "https://api.xingchiapi.com",
+    website: "https://xingchiapi.com/",
     checkin: Object.freeze({ style: "panel", statusPath: "/api/v1/user/checkin", claimPath: "/api/v1/user/checkin" }),
   }),
   chatflowsai: Object.freeze({
@@ -11,6 +12,8 @@ export const SITES = Object.freeze({
     name: "ChatflowsAI",
     baseUrl: "https://ai.chatflowsai.com/v1",
     panelSite: "https://ai.chatflowsai.com",
+    website: "https://ai.chatflowsai.com/checkin/",
+    resetHour: 12,
     preferDashboard: true,
     checkin: Object.freeze({ style: "custom", statusPath: "/api/checkin/status", claimPath: "/api/checkin" }),
   }),
@@ -19,6 +22,7 @@ export const SITES = Object.freeze({
     name: "OmniAI",
     baseUrl: "https://sub.omniai.cc/v1",
     panelSite: "https://sub.omniai.cc",
+    website: "https://sub.omniai.cc/checkin/",
     checkin: Object.freeze({ style: "custom", statusPath: "/api/checkin/status", claimPath: "/api/checkin" }),
   }),
   apifuli: Object.freeze({
@@ -48,6 +52,7 @@ export const SITES = Object.freeze({
     name: "OpenMinds",
     baseUrl: "https://openminds.one/v1",
     panelSite: "https://openminds.one",
+    website: "https://openminds.one/custom/claim",
     preferDashboard: true,
     checkin: Object.freeze({ style: "claim", statusPath: "/claim/api/status", claimPath: "/claim/api/daily" }),
   }),
@@ -68,3 +73,8 @@ export const SITES = Object.freeze({
     checkin: null,
   }),
 })
+
+// Browser destinations can differ from the fixed API origin (e.g. Xingchi).
+export function panelUrl(site) {
+  return site.website ?? `${site.panelSite}/`
+}

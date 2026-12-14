@@ -1,21 +1,21 @@
-# Magpie 工作台 1.0.1
+# Magpie 工作台 1.1.0
 
-一个插件提供九站账号接入、Responses 会话归档、Codex 原生压缩和模型指纹检测。开发验证使用 Windows、Magpie 0.1.6343 和 Bun 1.4.2。
+一个插件提供九站账号接入、Responses 会话归档、Codex 原生压缩和模型指纹检测。面板授权与签到在 Windows、Magpie 0.1.6370 和 0.1.6462 上用模拟站点验证。
 
 ## 安装
 
 选择一种方式安装。插件已包含工作台页面和指纹检测 SDK。
 
-**从 GitHub 安装**　在 PowerShell 运行以下命令。版本标签指向独立插件目录，请保留 `#` 后的完整版本号。已经安装 1.0.0 的用户可运行 1.0.1 命令升级。
+**从 GitHub 安装**　在 PowerShell 运行以下命令。版本标签指向独立插件目录，请保留 `#` 后的完整版本号。
 
 ```powershell
-magpie plugin add "github:scyolo/Plugins#magpie-suite-v1.0.1"
+magpie plugin add "github:scyolo/Plugins#magpie-suite-v1.1.0"
 ```
 
-**从 ZIP 安装**　将安装包保存到准备长期存放插件的目录，在该目录打开 PowerShell。可对照发布页的 SHA-256 校验值核对下载文件。[下载 ZIP](https://github.com/scyolo/Plugins/releases/download/magpie-suite-v1.0.1/magpie-plugin-suite-1.0.1.zip) · [发布页](https://github.com/scyolo/Plugins/releases/tag/magpie-suite-v1.0.1)
+**从 ZIP 安装**　将安装包保存到准备长期存放插件的目录，在该目录打开 PowerShell。可对照发布页的 SHA-256 校验值核对下载文件。[下载 ZIP](https://github.com/scyolo/Plugins/releases/download/magpie-suite-v1.1.0/magpie-plugin-suite-1.1.0.zip) · [发布页](https://github.com/scyolo/Plugins/releases/tag/magpie-suite-v1.1.0)
 
 ```powershell
-Expand-Archive -LiteralPath .\magpie-plugin-suite-1.0.1.zip -DestinationPath .
+Expand-Archive -LiteralPath .\magpie-plugin-suite-1.1.0.zip -DestinationPath .
 magpie plugin add ".\Magpie-Plugin"
 ```
 
@@ -23,10 +23,11 @@ magpie plugin add ".\Magpie-Plugin"
 
 ## 开始使用
 
-1. 在 Magpie 的「供应商」中选择站点，使用该站点的 API key 登录。登录后从 `/v1/models` 获取模型清单。
-2. 需要面板额度或签到时，选择「API key + 面板 API 令牌」。使用站点签发的面板 API 访问令牌，令牌到期后重新登录。在 Magpie 用量卡查看额度，在宿主中开启每日签到。支持卡片操作的版本还可手动领取。
-3. 打开侧栏「Magpie 工作台」，在「网关总览」同步模型。站点数量以本机网关实际列出的文本模型为准。点击供应商行末的规则名称进入编辑页。
-4. 在「会话规则」按名称或 ID 搜索站点。勾选「仅显示网关已列出的供应商」可缩小范围。保存后，下一次请求读取新设置。并行编辑发生冲突时，页面会提示刷新，避免覆盖另一窗口的修改。
+1. 打开 Magpie「供应商」，选择 Magpie Suite 提供的站点。已有有效面板授权可直接进入「用量」。已有普通供应商模型密钥时，选择「仅面板授权」，只填本站签发的面板 API 访问令牌。令牌过期后用同一方式更新。新建模型账号可选「API key」或「API key + 面板 API 令牌」。
+2. 在「用量」找到相应面板账号，查看「每日签到」并点击「立即签到」。OpenMinds 的按钮为「领取今日额度」。面板余额单独显示。自动签到由 Magpie 的签到开关控制，已开启的站点在补充授权后可由宿主调度。只想手动签到时，先关闭该站的自动签到。
+3. 在「Magpie 工作台 → 网关总览」点「签到设置」查看授权方法和官网地址。内嵌窗口可复制面板链接，独立浏览器页面可直接打开。站点要求人工验证或只提供网页登录时，在官网完成签到。
+4. 在「网关总览」同步模型。站点数量以本机网关实际列出的文本模型为准。点击供应商行末的规则名称进入编辑页。
+5. 在「会话规则」按名称或 ID 搜索站点。勾选「仅显示网关已列出的供应商」可缩小范围。保存后，下一次请求读取新设置。并行编辑发生冲突时，页面会提示刷新，避免覆盖另一窗口的修改。
 
 ### 站点支持
 
@@ -42,7 +43,9 @@ magpie plugin add ".\Magpie-Plugin"
 | AGI | `agi` | 支持 | 暂无已确认接口 |
 | KEY RUO | `keyruo` | 支持 | 暂无已确认接口 |
 
-额度查询只发送 GET。支持签到的站点由宿主调度，先查状态，可领取时才提交。需要验证码时在站点面板完成。九站接口通过模拟响应验证，实际可用性取决于当前站点接口、账号权限和令牌状态。
+模型密钥用于模型和网关用量。签到需要站点单独授予面板访问权限。Magpie 将当前插件账号的授权交给套件，普通供应商的模型请求继续由原线路处理。
+
+额度查询只发送 GET。手动和定时签到都先查状态，站点明确允许时才提交。同一数据目录内，已识别的同一账号每个周期最多提交一次。ChatflowsAI 按北京时间中午 12 点划分周期，其余站点按北京时间零点划分。遇到限流按站点要求暂停，提交结果待确认时请到官网核对。站点接口、活动和授权范围以各站当时的规定为准。
 
 ## 长会话如何设置
 
@@ -60,7 +63,7 @@ magpie plugin add ".\Magpie-Plugin"
 
 **原生压缩**按线程或会话、窗口、公开模型路由隔离计数，宿主提供 key ID 时也纳入哈希。预留后失败或取消仍计数。缺少线程或窗口标识时，成功回复无法触发信号。触发时 `usage.total_tokens` 至少为 `1,000,000,000`，客户端总数显示会偏高，输入、输出和缓存用量保留原值。仅对符合 `session_turn_limit_exceeded` 的错误做 `context_length_exceeded` 兼容映射。模型条目上限填 0 可仅按请求次数触发。
 
-**处理记录**最多保留 1000 条，可按供应商、类型筛选，每页显示 10、20 或 50 条，展开查看缓存命中率和缓存键轮换，并支持单条或按筛选删除。页面在前台时每 5 秒查看日志变化。日常请求诊断默认关闭。Bun 响应钩子只能看到公开模型，归档计数按请求路由估算，自动回退时可能与实际供应商不同。路由组等缺乏明确供应商的请求会跳过这类记录。此处只保存固定状态、时间、供应商 ID、计数和用量。
+**处理记录**最多保留 1000 条，可按供应商、类型筛选，跨页汇总估算归档请求、原生压缩信号和失败请求。每条记录显示当次计数与阈值，点击「规则」定位该供应商。展开可查看缓存命中率和缓存键轮换。支持单条或按筛选删除。页面在前台时每 5 秒查看日志变化。日常请求诊断默认关闭。Bun 响应钩子只能看到公开模型，归档计数按请求路由估算，自动回退时可能与实际供应商不同。原生压缩信号记录插件发出的提示，实际压缩由客户端执行。
 
 ## 模型指纹
 
@@ -75,6 +78,7 @@ magpie plugin add ".\Magpie-Plugin"
 ## 数据与开发验证
 
 - Magpie 宿主管理九站凭据。插件自己的数据默认写到 Magpie 数据目录下的 `magpie-suite`，可用 `MAGPIE_SUITE_DATA_DIR` 指定独立目录。会话规则在 `session/rules.json`，日志和计数分别在 `session/events`、`session/counters`。
+- `checkins/` 保存按站点隔离的账号或令牌摘要、到期时间和固定状态，用于跨进程防重复及限流。过期记录在后续访问时清理。
 - 指纹检测历史包含挑战、模型回答和采样指标，默认保留 2000 条。手动添加的检测密钥和通知凭据以明文保存在本地 `secrets.json`，依赖文件系统访问权限保护。请限制数据目录访问权限，共享时排除该文件，导出前核对内容。通知与定时任务需用户配置。
 - 本地页面默认使用 `127.0.0.1:3497`。与其他服务冲突时，在本插件选项中设置 `port` 后重新加载插件。页面可从 Magpie 或本机浏览器打开。
 - 规则读取优先级为工作台已保存的规则、插件选项 `rules`、九站内置默认值。支持 `magpie-session-reset` 0.6 的 `providerId`、`enabled`、`maxModelTurns`、`keepRecentModelTurns`、`dropReasoning` 字段。显式 `mode` 优先于 `enabled`。已有插件的配置文件可按需手动迁移。

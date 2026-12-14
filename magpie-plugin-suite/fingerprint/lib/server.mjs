@@ -14,7 +14,7 @@ import { extname, isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import os from "node:os";
 
-import { SITES } from "../../providers/sites.mjs";
+import { SITES, panelUrl } from "../../providers/sites.mjs";
 import { readRules, writeRules, queryEvents, deleteEvent, clearEvents } from "../../session-reset/store.mjs";
 import { builtinPresets, normalizeConfig, sanitizePatch, insertOverride } from "./presets.mjs";
 import {
@@ -541,8 +541,9 @@ export async function startService({
       if (!isObject(body)) throw fail(400, "a JSON object is required");
       return body;
     };
-    const sites = Object.values(SITES).map(({ id, name, panelSite, checkin }) => ({
-      id, name, host: new URL(panelSite).hostname, checkin: Boolean(checkin),
+    const sites = Object.values(SITES).map((site) => ({
+      id: site.id, name: site.name, host: new URL(site.baseUrl).hostname,
+      checkin: Boolean(site.checkin), panelUrl: panelUrl(site),
     }));
     const withRevision = (config) => ({
       ...config, sites,
