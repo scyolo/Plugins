@@ -1,0 +1,73 @@
+{
+  "name": "magpie-plugin-suite",
+  "version": "1.0.1",
+  "private": true,
+  "type": "module",
+  "main": "./index.mjs",
+  "files": [
+    "index.mjs",
+    "providers/*.mjs",
+    "providers/LICENSE",
+    "turn-limit/*.mjs",
+    "turn-limit/LICENSE",
+    "session-reset/*.mjs",
+    "session-reset/archive.js",
+    "session-reset/LICENSE",
+    "fingerprint/index.mjs",
+    "fingerprint/serve.mjs",
+    "fingerprint/lib/",
+    "fingerprint/ui/",
+    "fingerprint/vendor/",
+    "fingerprint/LICENSE",
+    "fingerprint/THIRD_PARTY_NOTICES.md",
+    "page/",
+    "README.md",
+    "SECURITY_AUDIT.md",
+    "THIRD_PARTY_NOTICES.md",
+    "LICENSE"
+  ],
+  "license": "MIT",
+  "magpie": {
+    "name": "Magpie Suite",
+    "icon": "page/icon.svg",
+    "summary": {
+      "zh": "编程网关登录、额度与签到，Responses 长会话归档、Codex 原生压缩及模型指纹检测。",
+      "en": "Gateway sign-in, quota and daily check-in, Responses history archiving, Codex compaction and model fingerprinting."
+    },
+    "maxConcurrency": 4,
+    "middleware": "./session-reset/middleware.mjs",
+    "hooks": "./session-reset/hooks.mjs",
+    "page": {
+      "title": "Magpie Suite",
+      "titles": {
+        "zh": "Magpie 工作台",
+        "zh-TW": "Magpie 工作台"
+      },
+      "file": "page/index.html",
+      "icon": "page/icon.svg",
+      "service": {
+        "port": 3497,
+        "option": "port"
+      }
+    },
+    "actions": [
+      {
+        "id": "fingerprint",
+        "menu": "provider",
+        "title": "Fingerprint",
+        "titles": {
+          "zh": "检测指纹",
+          "zh-TW": "檢測指紋"
+        }
+      }
+    ],
+    "options": {
+      "port": 3497
+    }
+  },
+  "scripts": {
+    "start": "node fingerprint/serve.mjs",
+    "test": "node --test test/*.test.mjs providers/test/*.test.mjs session-reset/test/*.test.mjs turn-limit/test/hooks.test.mjs turn-limit/test/history.test.mjs turn-limit/test/middleware.test.mjs turn-limit/test/autocompact.test.mjs",
+    "test:archive": "bun test session-reset/archive.test.js"
+  }
+}
