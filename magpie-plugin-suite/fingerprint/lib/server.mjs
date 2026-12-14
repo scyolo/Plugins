@@ -325,7 +325,7 @@ export async function startService({
         `img-src 'self' ${origin} data:`,
         `font-src 'self' ${origin}`,
         `connect-src 'self' ${origin}`,
-        "frame-ancestors 'self' http://127.0.0.1:* http://localhost:* https://127.0.0.1:* https://localhost:*",
+        "frame-ancestors 'self' http://wails.localhost wails://localhost http://127.0.0.1:* http://localhost:* https://127.0.0.1:* https://localhost:*",
         "base-uri 'none'",
         "form-action 'none'",
       ].join("; ");

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { dirname, basename, join } from "node:path";
 import { tmpdir } from "node:os";
+import { request } from "node:http";
 import { startService, KEY_HEADER } from "../fingerprint/lib/server.mjs";
 import { appendEvent, readRules } from "../session-reset/store.mjs";
 
@@ -30,6 +31,23 @@ async function workbench(t) {
 
 test("the suite serves its page, provider catalog, and pinned detector from one local service", async t => {
   const { call, service } = await workbench(t);
+  const page = await new Promise((resolve, reject) => {
+    const navigation = request(service.url, {
+      headers: { "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe" },
+    }, response => {
+      response.resume();
+      response.on("end", () => resolve(response));
+    });
+    navigation.on("error", reject);
+    navigation.end();
+  });
+  assert.equal(page.statusCode, 200);
+  const policies = page.headers["content-security-policy"];
+  const ancestors = policies.split(";").map((directive) => directive.trim()).find((directive) => directive.startsWith("frame-ancestors "));
+  assert.deepEqual(ancestors.split(/\s+/).slice(1), [
+    "'self'", "http://wails.localhost", "wails://localhost",
+    "http://127.0.0.1:*", "http://localhost:*", "https://127.0.0.1:*", "https://localhost:*",
+  ]);
   const ping = await (await call("ping")).json();
   assert.equal(ping.service, "magpie-plugin-suite");
   const missing = await fetch(`${service.url}api/bootstrap`);
