@@ -50,6 +50,8 @@ const PLUGIN_VERSION = (() => {
 
 const API_PREFIX = '/api/workbuddy-hub'
 const DEFAULT_BASE_URL = 'http://127.0.0.1:8788'
+/** Stable WorkBuddy request id; 1214 upgrades the backend behind this id. */
+const DEEPSEEK_FLASH_MODEL = 'deepseek-v4.1-flash'
 /** Endpoints the panel reads; grouped only for the health summary. */
 const UPSTREAM_TIMEOUT_MS = 20_000
 
@@ -784,14 +786,14 @@ const DEFAULT_CONFIG = {
    */
   modelWatchMinutes: 15,
   /**
-   * Whether the intl exit may rewrite `deepseek-v4.1-flash` to the paid
-   * `deepseek-v4.1-flash-sg` build.
+    * Whether the intl exit may rewrite `deepseek-v4.1-flash` to the paid
+    * `deepseek-v4.1-flash-sg` build when that base id is absent from its live
+    * catalogue. Current gateways keep an advertised free base id automatically.
    *
    * `true` (the gateway's own default) keeps the remap: Flash requests cost
    * credits. `false` starts the gateway with `WB_INTL_MODEL_ALIAS=0`, so the
-   * request reaches the free build — the upstream currently runs a 「Free now」
-   * promotion on it. This only changes the *meaning* of a Flash request; it does
-   * not touch any other model.
+    * request reaches the free build when the realm's live catalogue marks it
+    * free. Free-ness is always read from that catalogue, never hard-coded here.
    */
   intlModelAlias: true,
 }
@@ -1494,6 +1496,7 @@ export function apply(ctx, config = {}) {
           changedDetail: item.diff ? item.diff.changed.slice(0, 20) : [],
         })),
         watcher: modelsWatcher.status(),
+        upstream: upstream(),
       })
     }))
 
@@ -1503,10 +1506,9 @@ export function apply(ctx, config = {}) {
 
     // ---- free-first routing for the automatic daily activity --------------
     //
-    // The gateway's automatic order is "preferred model, then free models", and on
-    // the intl exit the preferred model is DeepSeek Flash — which the gateway's own
-    // alias sends to the *paid* `-sg` build. So the first candidate always costs
-    // credits and the free ones behind it are never reached.
+    // The gateway's automatic order is "preferred model, then free models".
+    // Mirror its adaptive intl alias: a live free base id stays free, while the
+    // fallback to the paid `-sg` build must be demoted behind free candidates.
     //
     // This route computes the order the user asked for — free first, paid only as a
     // fallback — from the upstream's real prices, and can persist it as the
@@ -1538,15 +1540,16 @@ export function apply(ctx, config = {}) {
         // The automatic order the gateway builds: Flash first (when preferred),
         // then the free catalogue models in catalogue order.
         const automatic = []
-        if (preferFlash && realm === 'intl') automatic.push('deepseek-v4.1-flash')
+        if (preferFlash && realm === 'intl') automatic.push(DEEPSEEK_FLASH_MODEL)
         for (const row of realmModels) {
           if (!automatic.includes(row.id) && row.value === 0) automatic.push(row.id)
         }
-        const lead = 'deepseek-v4.1-flash'
-        // `freeFirstOrder` judges free-ness on the outbound id, so the intl alias
-        // (flash → -sg) counts against Flash instead of making it look free.
+        const lead = DEEPSEEK_FLASH_MODEL
+        // Free-ness follows the actual outbound id and this realm's live catalogue.
         const aliasOff = current.intlModelAlias === false
-        const ranked = freeFirstOrder(automatic, prices, lead, realm, aliasOff ? { WB_INTL_MODEL_ALIAS: '0' } : process.env)
+        const ranked = freeFirstOrder(automatic, prices, lead, realm,
+          aliasOff ? { WB_INTL_MODEL_ALIAS: '0' } : process.env,
+          upstream.realms[realm]?.available ? realmModels.map(row => row.id) : undefined)
         plan[realm] = {
           ...ranked,
           automatic,
@@ -1700,7 +1703,4 @@ function portOf(baseUrl) {
     return 8788
   }
 }
-
-
-
 

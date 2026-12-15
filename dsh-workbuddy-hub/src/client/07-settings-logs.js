@@ -215,7 +215,7 @@ function SettingsModule(props) {
             h(SwitchLine, {
               checked: draft.intlModelAlias !== false,
               onChange: value => setDraft({ ...draft, intlModelAlias: value }),
-            }, '国际版 DeepSeek Flash 出站改名到付费 -sg（关闭后请求直达免费的 deepseek-v4.1-flash，需重启网关生效）'),
+            }, '国际版 Flash 缺少基础 ID 时改用付费 -sg（新版网关在目录提供 deepseek-v4.1-flash 时自动直达；免费性以目录价与实际计费结果为准，活动/配额另计，版本需指纹证明；修改后需重启网关）'),
           )
         : h(Skeleton, { rows: 2 }),
       h('div', { className: 'wbx-row' },

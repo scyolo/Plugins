@@ -1,5 +1,6 @@
-// Standalone entry point for the credential keeper. Launched detached by the plugin with
-// ELECTRON_RUN_AS_NODE=1; never imported by the plugin itself (importing it would start work).
+// Standalone entry point for the credential keeper. Launched detached by the plugin with an
+// external Node runtime when one is available; the Electron fallback sets ELECTRON_RUN_AS_NODE=1.
+// Never imported by the plugin itself (importing it would start work).
 //
 //   node keeper-main.js --home <DSH_HOME>
 //
@@ -73,6 +74,7 @@ const state = {
   heartbeatAt: Date.now(),
   home,
   version: pluginVersion,
+  execPath: process.execPath,
   // The plugin reads this to decide whether a manual renewal can be handed over instead of
   // refused with 「保活进程正在负责续期」.
   protocol: KEEPER_PROTOCOL,
@@ -82,7 +84,7 @@ const state = {
 }
 
 writeKeeperState(state, home)
-log(`keeper started (pid ${process.pid}, home ${home}, node ${process.version}); lock acquired`)
+log(`keeper started (pid ${process.pid}, home ${home}, node ${process.version}, exec ${process.execPath}); lock acquired`)
 
 
 const heartbeat = setInterval(() => {

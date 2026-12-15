@@ -41,6 +41,8 @@ try {
     launcher: real.launcher,
     autoLogin: true,
     pollSeconds: 15,
+    modelWatchMinutes: 0,
+    intlModelAlias: real.intlModelAlias !== false,
     updateRepo: real.updateRepo || 'niyouqianma/workbuddy2api-hub',
   }, null, 2), 'utf8')
   gatewayConfigured = Boolean(real.panelPassword)
@@ -140,6 +142,8 @@ await test('the plugin mounts all of its routes', () => {
     '/api/workbuddy-hub/update',
     '/api/workbuddy-hub/update/check',
     '/api/workbuddy-hub/update/preferences',
+    '/api/workbuddy-hub/models',
+    '/api/workbuddy-hub/model-routing',
   ]
   for (const route of expected) assert.ok(registered.has(route), `route not mounted: ${route}`)
 })
@@ -341,6 +345,37 @@ await test('/settings accepts an owner/repo and rejects anything else', async ()
   assert.equal(bad.status, 200)
   // Refused values fall back instead of becoming a child-process argument.
   assert.equal(bad.json.config.updateRepo, 'niyouqianma/workbuddy2api-hub')
+})
+
+// ---- 6b. both realm catalogues and the free-first plan ---------------------
+await test('/models reads both exits without changing the gateway catalogue', async () => {
+  if (!gatewayConfigured) return
+  const res = await request('POST', '/api/workbuddy-hub/models', { realm: 'both', refresh: false })
+  assert.equal(res.status, 200)
+  assert.equal(res.json.ok, true)
+  assert.equal(typeof res.json.upstream?.realms, 'object', 'POST must include the same upstream details as GET')
+  for (const realm of ['cn', 'intl']) {
+    const flash = res.json.upstream.realms[realm].models.find(row => row.id === 'deepseek-v4.1-flash')
+    if (!flash) continue // The realm may withdraw the model; never invent a catalogue row.
+    assert.equal(typeof flash.description, 'string')
+    assert.ok(['', '1017', '1214'].includes(flash.backendRelease), 'only an advertised dated backend release is accepted')
+  }
+})
+
+await test('/model-routing keeps a live free Flash ahead of the paid intl fallback', async () => {
+  if (!gatewayConfigured) return
+  const res = await request('GET', '/api/workbuddy-hub/model-routing')
+  assert.equal(res.status, 200)
+  assert.equal(res.json.ok, true)
+  assert.equal(res.json.plan.cn.leadDemoted, false, 'CN free-only candidates must not get a false alias warning')
+  const models = await request('POST', '/api/workbuddy-hub/models', { realm: 'intl', refresh: false })
+  const flash = models.json.upstream.realms.intl.models.find(row => row.id === 'deepseek-v4.1-flash')
+  if (flash?.value === 0) {
+    assert.equal(res.json.plan.intl.leadDemoted, false)
+    assert.equal(res.json.plan.intl.free[0], 'deepseek-v4.1-flash')
+    assert.equal(res.json.plan.intl.aliased['deepseek-v4.1-flash'], undefined)
+  }
+  // This is a read-only test: never apply or clear the user's saved candidate list.
 })
 
 // ---- 7. the loopback guard ------------------------------------------------

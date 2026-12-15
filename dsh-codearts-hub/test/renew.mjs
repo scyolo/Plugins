@@ -131,22 +131,20 @@ await test('renewBackoffMs is total: zero, negative and garbage get the shortest
 // needsRenewal — the v1 bug and the skip gates
 // ---------------------------------------------------------------------------
 await test('renews an already-expired credential instead of demanding a sign-in (the v1 overnight-shutdown bug)', () => {
-  const expiredOvernight = account({ expiration: rel(-10 * HOUR) })
+  const expiredOvernight = account({ expiration: at(-10 * HOUR) })
   // This is the exact condition v1 used as "needs login" and then skipped forever…
-  assert.equal(isExpired(expiredOvernight), true)
+  assert.equal(isExpired(expiredOvernight, NOW), true)
   // …while the rotating refresh chain is still valid for weeks.
-  // Two clocks are in play in this fixture and each assertion names the one it means:
-  // `refreshIssuedAt` is anchored to the frozen NOW (so the chain is measured against NOW), while
-  // `expiration` above is wall-relative (so the credential state is measured against the wall
-  // clock). Mixing them is what made this case start failing purely because the date advanced.
+  // Both clocks use the same frozen instant. Mixing a wall-relative credential with a fixed
+  // refresh-chain timestamp makes this regression fail merely because the calendar advanced.
   const chain = accountLifecycle(expiredOvernight, { now: NOW }).refreshChain
   assert.equal(chain.estimated, true)
   assert.ok(chain.msLeft > 20 * DAY)
   // v2 must still try, with no needsLoginAt marker anywhere in sight.
   assert.equal(expiredOvernight.needsLoginAt, null)
-  assert.equal(needsRenewal(expiredOvernight), true)
+  assert.equal(needsRenewal(expiredOvernight, { now: NOW }), true)
   // And it is a *renewing* account, not a dead one.
-  assert.equal(accountLifecycle(expiredOvernight).state, 'expired-renewable')
+  assert.equal(accountLifecycle(expiredOvernight, { now: NOW }).state, 'expired-renewable')
 })
 
 await test('renews inside the 30-minute pre-expiry window and leaves a healthy account alone', () => {

@@ -17,8 +17,8 @@ the already-installed third-party bundle `dsh-wb-hubs`, which does exactly this 
 
 Path shorthand used throughout:
 
-- `⟨install⟩` = `<DSH 安装目录>\resources\app.asar\dsh\node_modules`
-- `⟨profile⟩` = `<用户目录>\.dsh\profiles\desktop`
+- `⟨install⟩` = `D:\Develop\DeepSeek\resources\app.asar\dsh\node_modules`
+- `⟨profile⟩` = `C:\Users\L\.dsh\profiles\desktop`
 - `⟨skill⟩` = `⟨install⟩\@deepseek-ai\dsh-agent-preset\skills\dsh-doc`
 
 > **Inspect-tool status.** `cordis_inspect_query` for Client `Slots.listSubTree` and `Theme.listTokens`
@@ -1114,7 +1114,7 @@ The profile's own manifest is written by `install_bundle`, never by you: do not 
   (Replace `web` with `desktop` for this installation — but see the next bullet.)
 - Caveat: the **npm CLI rejects plugin-management requests for the reserved `desktop` profile**; the Desktop
   installation ships the command that can manage it (`⟨install⟩/@deepseek-ai/dsh/README.md:20`). Use the
-  Desktop-bundled `dsh` (`⟨install⟩\@deepseek-ai\dsh` is that
+  Desktop-bundled `dsh` (`D:\Develop\DeepSeek\resources\app.asar\dsh\node_modules\@deepseek-ai\dsh` is that
   installation anchor), not a globally installed npm `dsh`.
 - Binaries run with the profile's `node_modules` as cwd resolution root, so a CLI half must import its shared
   code from its own `lib/` (as `dsh-wb-hubs` does: `bin.mjs:2-4` reuses the same chunks as `index.mjs`).

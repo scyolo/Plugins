@@ -11,7 +11,7 @@ CodeArts 的模型（DeepSeek、GLM、盘古、Qwen、Kimi 等）。
 - **设置 → CodeArts 中枢**：同一批能力的设置卡片（默认落在「账号」页，带关闭按钮），
   适合在设置里顺手改一下。
 
-日常操作在左侧栏完成；不想开图形界面时，八个 CLI 子命令覆盖同样的检查工作。
+日常操作在左侧栏完成；不想开图形界面时，九个 CLI 子命令覆盖同样的检查工作。
 
 | 项 | 值 |
 |---|---|
@@ -130,8 +130,8 @@ OAuth 换来的临时凭证签发时刻 + 2.00 小时到期，没有延长接口
 确切的因果链，而且与上游无关：
 
 ```
-2026-11-29T09:18:41.580Z renewed hw000000000 (valid to 11:18:41)
-2026-11-29T09:18:41.660Z renew failed for hw000000000 (needs sign-in):
+2026-11-29T09:18:41.580Z renewed hw015500032 (valid to 11:18:41)
+2026-11-29T09:18:41.660Z renew failed for hw015500032 (needs sign-in):
                          token endpoint 400: invalid refresh token: 'the refresh token has been used'
 ```
 
@@ -189,8 +189,10 @@ refresh token 是**一次性**的：两个写者同时刷新，会把彼此的�
 - **常驻保活进程**（`keepAlive`，默认开）：一个 detached 的 Node 进程，每 **20 分钟**过一遍账号，
   只续「30 分钟内要到期」和「已经过期」的那些，把新凭证写回同一份
   `codearts-hub-accounts.json`。心跳每 **30 秒**写一次，超过 **90 秒**没更新就算「没有进展」
-  （但仍算活着——续期负责人由锁决定）。用宿主的 `ELECTRON_RUN_AS_NODE` 拉起，**不要求你另外
-  装 Node**；单实例由 `codearts-hub-keeper.lock` 保证；日志在 `$DSH_HOME/codearts-hub-keeper.log`。
+  （但仍算活着——续期负责人由锁决定）。启动时优先选择 DSH 安装目录之外的独立 Node（系统 Node
+  或 `$DSH_HOME/dsh-runtimes`），避免 Windows 升级时长期占用 DSH 主程序；找不到独立 Node 时才回退到
+  宿主 Electron 的 `ELECTRON_RUN_AS_NODE`。单实例由 `codearts-hub-keeper.lock` 保证；日志在
+  `$DSH_HOME/codearts-hub-keeper.log`。
 - **进程内按需续期**：请求发现凭证该换了就先换再发。DSH 开着时这就是全部所需。保活进程持有锁
   时它**不去抢那颗一次性令牌**，而是把「现在续一次」写成请求文件，等保活跑完再从磁盘采纳（见上
   一条）；只有保活不回应时才自己续。万一还是撞上了（例如另一个 DSH 窗口同时写入），走的也是第 3
@@ -199,7 +201,9 @@ refresh token 是**一次性**的：两个写者同时刷新，会把彼此的�
   `renew` 也一样，并且会说明这次是保活刷的）。凭证其实还有效的账号，保活不会动它——CLI 因此直接
   报「凭证仍有效，无需续期」，不再白等一轮。
 - **升级会顺手换掉旧保活进程**：保活进程比插件活得久，插件激活时发现它对不上握手协议就重启它一次，
-  而不是长期同时维护两套行为；它的状态文件里写着 `protocol`，诊断页能直接看到。
+  而不是长期同时维护两套行为；它的状态文件里写着 `protocol` 和实际 `execPath`，诊断页能直接看到。
+  停止保活会发送终止信号并清理锁，但不等待进程退出。准备升级 DSH 时，可先关闭保活并在任务管理器
+  确认保活 PID 已退出；使用 Electron 回退路径时尤其应这样做。保活脚本所在的插件目录也需保持可用。
 
 
 保活进程只在「有账号开着自动续期且有 refresh token」时才有活干：连续三轮无事可做会自己退出，
@@ -424,7 +428,7 @@ profile 配置是启动时的初始值。
 
 ```sh
 # 在 DSH 的 Plugins 页面「添加插件」里选择本地目录，或
-dsh plugin --profile desktop add <插件目录>\dsh-codearts-hub
+dsh plugin --profile desktop add D:\AI-Projects\DeepSeek\Plugins\dsh-codearts-hub
 ```
 
 本插件没有构建步骤、没有 npm 运行时依赖，就是一个普通 DSH bundle（`dsh.bundle.patch` +
@@ -591,11 +595,11 @@ dsh plugin --profile desktop exec dsh-codearts-hub checkin [--json]          # �
 
 ## 回归测试
 
-`test/` 下十五个脚本，用 DSH 自带的 Node 跑（Electron 的 `ELECTRON_RUN_AS_NODE`），不需要装依赖：
+`test/` 下十七个脚本，用 DSH 自带的 Node 跑（Electron 的 `ELECTRON_RUN_AS_NODE`），不需要装依赖：
 
 ```powershell
 $env:ELECTRON_RUN_AS_NODE=1
-$exe = '<DeepSeek Harness 安装目录>\DeepSeek Harness.exe'      # 换成你的安装路径
+$exe = 'D:\Develop\DeepSeek\DeepSeek Harness.exe'      # 换成你的安装路径
 & $exe dsh-codearts-hub\test\lifecycle.mjs              # 使用期限：三个期限 → 七个状态的中文标签与色调，重新登录后清空失败状态
 & $exe dsh-codearts-hub\test\renew.mjs                  # 续期保活：过期仍续（上一版关机一晚就掉号的回归）、1m/5m/15m/1h/6h 退避、鉴权拒绝只置 needsLoginAt
 & $exe dsh-codearts-hub\test\refresh-race.mjs           # 一次性 refresh token：被并发写者抢先用掉时「采纳」而非判死（0.3.1 掉号回归）

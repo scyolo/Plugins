@@ -43,6 +43,25 @@ function snapshotAge(fetchedAt) {
   return fmtIso(stamp)
 }
 
+/** Keep realm-specific backend descriptions instead of merging their releases. */
+function releaseDescription(row) {
+  const descriptions = obj(row.descriptions)
+  const cn = str(descriptions.cn)
+  const intl = str(descriptions.intl)
+  if (cn && intl && cn !== intl) return `国内版：${cn}；国际版：${intl}`
+  return cn || intl
+}
+
+/** A dated backend release is not a new WorkBuddy request id. */
+function modelReleaseBadge(release) {
+  const version = str(release)
+  if (!version) return null
+  return h('div', { className: 'wbx-muted' },
+    version === '1214'
+      ? '目录标注后端 1214'
+      : `目录文案写 ${version}（非指纹证明）`)
+}
+
 function ModelsModule(props) {
   const p = props || {}
   const pollMs = Math.max(5, num(p.pollSeconds) || 15) * 1000
@@ -96,7 +115,30 @@ function ModelsModule(props) {
     return map
   }, [upRealms])
 
-  /** Running promotions for the intl exit, which is where the free windows are. */
+  const upstreamByRealmId = React.useMemo(() => {
+    const map = new Map()
+    for (const realm of ['intl', 'cn']) {
+      for (const row of arr(obj(upRealms[realm]).models)) {
+        const item = obj(row)
+        map.set(`${realm}:${str(item.id)}`, item)
+      }
+    }
+    return map
+  }, [upRealms])
+
+  const flashEvidence = React.useMemo(() => {
+    const result = { cn: null, intl: null }
+    for (const realm of ['cn', 'intl']) {
+      const row = rows.find(item => str(item.id) === 'deepseek-v4.1-flash')
+      const model = obj(upRealms[realm]).models?.find(item => str(obj(item).id) === 'deepseek-v4.1-flash')
+      const release = str(obj(model).backendRelease)
+      const credits = realm === 'cn' ? row?.cnCredits : row?.intlCredits
+      if (model || credits) result[realm] = { release, credits: str(credits), model: obj(model) }
+    }
+    return result
+  }, [rows, upRealms])
+
+  /** Only active promotions belong in the "running" table. */
   const activePromotions = React.useMemo(
     () => promotions.filter(item => obj(item).active === true),
     [promotions],
@@ -147,7 +189,7 @@ function ModelsModule(props) {
         if (str(reading.refreshNote)) notes.push(`${name} ${str(reading.refreshNote)}`)
       }
       setNotice({
-        tone: arr(result.payload.readings).every(item => obj(item).ok === true) ? 'ok' : 'warn',
+        tone: arr(payload.readings).every(item => obj(item).ok === true) ? 'ok' : 'warn',
         text: notes.join('；') || '已读取',
       })
     } catch (error) {
@@ -222,7 +264,42 @@ function ModelsModule(props) {
       h('p', { className: 'wbx-muted' },
         '「重新读取」只读网关已有的目录（不发上游请求）；「向上游刷新」会让网关重新拉一次上游目录，'
         + '同一版本 30 秒内只能拉一次，被限流时网关会说明还有多久可再试。'),
+      h(Notice, { tone: 'info' },
+        'DeepSeek 官方 1214 是后端升级，不是 WorkBuddy 新 ID。2026-12-15 10:24 +08:00 最小流式请求实测国际版 credit=0；'
+        + 'WorkBuddy 响应未提供 system_fingerprint / model_version，故不据旧目录文案或 384K 上限断言版本。'),
     ),
+
+    ['intl', 'cn'].map(realm => {
+      const evidence = flashEvidence[realm]
+      if (!evidence) return null
+      const isIntl = realm === 'intl'
+      const promo = promotions.find(item => obj(item).id === 'deepseek-v4.1-flash-free-now' && obj(item).realm === realm)
+      const hyFree = promotions.find(item => arr(obj(item).modelIds).includes('hy4flash-free')
+        && obj(item).realm === realm && obj(item).active === true)
+      const hint = isIntl
+        ? `2026-12-15 10:24 +08:00 实测 credit=0；目录倍率 ${evidence.credits || '未知'}。`
+        : `当前目录倍率 ${evidence.credits || '未知'}，未见与国际版相同的零积分依据。`
+      return h(Card, {
+        key: realm,
+        title: `${isIntl ? '国际版' : '国内版'} DeepSeek Flash · 版本与费用状态`,
+        sub: '版本与费用分开取证，不把活动期限或输出上限当作模型指纹',
+      },
+        h('div', { className: 'wbx-update-grid' },
+          h(KV, { k: '调用 ID', v: 'deepseek-v4.1-flash' }),
+          h(KV, { k: '当前费用', v: hint }),
+          h(KV, { k: '后端版本指纹', v: '响应未提供 · 无法证实 1214' }),
+          h(KV, { k: '目录文案', v: evidence.release ? `写 ${evidence.release}，仅作参考` : '未标日期版本' }),
+          isIntl
+            ? h(KV, { k: 'DeepSeek Free now 截止', v: obj(promo).validUntil ? fmtIso(obj(promo).validUntil) : '未见活动字段' })
+            : h(KV, { k: '当前计费依据', v: '目录倍率非 0；其他赠送与抵扣另计' })),
+        isIntl
+          ? h('p', { className: 'wbx-muted' },
+              '您补充的「DeepSeek 免费至 12 月底」在当前活动字段中未获证实：DeepSeek Free now 截止见上。'
+              + `hy4flash-free 是另一个模型的活动（截止 ${obj(hyFree).validUntil ? fmtIso(obj(hyFree).validUntil) : '见活动表'}），不能用来解释 DeepSeek。`
+              + '本次实测零积分不代表无限额或持续免费，仍受账号与每日配额限制。')
+          : null,
+      )
+    }),
 
     // ---- 本次刷新改了什么 ----
     changedRows.length > 0
@@ -266,7 +343,7 @@ function ModelsModule(props) {
         h('div', { className: 'wbx-table-wrap' },
           h('table', { className: 'wbx-table' },
             h('thead', null, h('tr', null,
-              h('th', null, '活动'), h('th', null, '版本'), h('th', null, '适用模型'),
+                h('th', null, '活动'), h('th', null, '渠道'), h('th', null, '适用模型'),
               h('th', { className: 'wbx-num' }, '折后价'), h('th', null, '截止'))),
             h('tbody', null, activePromotions.map((row, index) => {
               const item = obj(row)
@@ -274,6 +351,7 @@ function ModelsModule(props) {
               return h('tr', { key: `${str(item.realm)}-${str(item.id)}-${index}` },
                 h('td', null,
                   h(Chip, { tone: 'ok' }, str(item.label) || '优惠'),
+                  h('div', { className: 'wbx-mono' }, str(item.id)),
                   str(item.hoverText) ? h('div', { className: 'wbx-muted' }, str(item.hoverText)) : null),
                 h('td', null, str(item.realm) === 'intl' ? '国际版' : '国内版'),
                 h('td', { className: 'wbx-mono' }, arr(item.modelIds).map(str).join('、')),
@@ -287,16 +365,14 @@ function ModelsModule(props) {
 
     // ---- 免费优先路由 ----
     //
-    // The gateway's automatic order puts DeepSeek Flash first, and its own alias
-    // sends Flash to the paid `-sg` build — so the free candidates behind it are
-    // never reached. This block shows the corrected order (free first, paid only
-    // as fallback) and can write it to the gateway's explicit candidate list.
+    // The Host mirrors the live catalogue and the gateway's adaptive alias.
+    // Free candidates come first, paid ones are only a fallback.
     h(RoutingCard, { onNotice: setNotice }),
 
     // ---- 双版对照 ----
     h(Card, {
       title: '双版倍率对照',
-      sub: '「上游价」按上游活动折算后的真实价格；与「网关价」不同时标红',
+      sub: '「国际版上游价」按上游活动折算；与「网关价」不同时标红。版本说明按两版目录原文保留',
       side: h('div', { className: 'wbx-row' },
         h(Field, {
           className: 'wbx-input--mini',
@@ -330,7 +406,12 @@ function ModelsModule(props) {
                   const mismatch = truth.mismatch === true
                   return h('tr', { key: str(item.id) },
                     h('td', { className: 'wbx-mono', title: str(item.id) }, str(item.id)),
-                    h('td', { title: str(item.name) }, str(item.name) || '—'),
+                    h('td', { title: releaseDescription(item) || str(item.name) },
+                      h('div', null, str(item.name) || '—'),
+                      str(item.id) === 'deepseek-v4.1-flash'
+                        ? h('div', { className: 'wbx-muted' }, '后端版本未由指纹确认')
+                        : modelReleaseBadge(obj(upstreamByRealmId.get(`intl:${str(item.id)}`)).backendRelease
+                          || obj(upstreamByRealmId.get(`cn:${str(item.id)}`)).backendRelease)),
                     h('td', { className: 'wbx-num' },
                       str(item.cnCredits)
                         ? h('span', { title: `上游原文 ${str(item.cnCredits)}` }, multiplierText(item.cn))
@@ -382,13 +463,8 @@ function ModelsModule(props) {
 }
 /**
  * 免费优先路由 — put free models first, keep paid only as a fallback.
- *
- * The gateway's automatic daily-activity order is "preferred model, then free
- * models". On the intl exit the preferred model is DeepSeek Flash, and the
- * gateway's own `INTL_MODEL_ALIASES` rewrites that request to the PAID `-sg`
- * build — so the first candidate always costs credits and the free ones behind
- * it never run. This card shows the corrected order and writes it to
- * `daily_chat_models`, which the gateway then uses verbatim.
+ * The Host mirrors the gateway's adaptive alias and current catalogue prices,
+ * so an advertised free base id stays first and a paid `-sg` fallback is demoted.
  */
 function RoutingCard(props) {
   const p = props || {}
@@ -446,7 +522,8 @@ function RoutingCard(props) {
     demoted
       ? h(Notice, { tone: 'warn' },
           `网关自动顺序首位「${str(arr(plan && plan.automatic)[0])}」是付费模型`
-          + '（其出站别名指向收费通道），已排到免费模型之后。')
+          + (plan.demotionReason === 'alias' ? '（其出站别名指向收费通道）' : '')
+          + '，已排到免费模型之后。')
       : null,
     !plan
       ? h(Empty, null, '还没读到上游报价；先在上面点「向上游刷新」。')

@@ -29,6 +29,7 @@ import {
   keeperLockPath,
   keeperStatePath,
   keeperStats,
+  nodeLauncher,
   pidAlive,
   releaseKeeperLock,
   spawnKeeper,
@@ -263,6 +264,58 @@ await test('the keeper state writer leaves a readable document', () => {
   const raw = JSON.parse(fs.readFileSync(keeperStatePath(dir), 'utf8'))
   assert.equal(raw.pid, process.pid)
   assert.equal(raw.lastPass.checked, 3)
+})
+
+// ---------------------------------------------------------------------------
+// launcher selection (avoid locking the Electron install directory on Windows)
+// ---------------------------------------------------------------------------
+await test('nodeLauncher prefers external system node over Electron host binary', () => {
+  const existing = new Set([
+    'D:\\Develop\\DeepSeek\\DeepSeek Harness.exe',
+    'D:\\Develop\\DeepSeek\\resources\\runtime\\node.exe',
+    'D:\\Program Files\\nodejs\\node.exe',
+  ])
+  const launched = nodeLauncher({
+    home: 'C:\\Users\\L\\.dsh',
+    platform: 'win32',
+    execPath: 'D:\\Develop\\DeepSeek\\DeepSeek Harness.exe',
+    env: {
+      PATH: 'D:\\Develop\\DeepSeek\\resources\\runtime;D:\\Program Files\\nodejs',
+      ELECTRON_RUN_AS_NODE: '1',
+    },
+    existsSync: (candidate) => existing.has(candidate),
+  })
+  assert.equal(launched.command, 'D:\\Program Files\\nodejs\\node.exe')
+  assert.equal(launched.env.ELECTRON_RUN_AS_NODE, undefined)
+})
+
+await test('nodeLauncher falls back to user-home dsh-runtimes node when system node is absent', () => {
+  const runtimeNode = 'C:\\Users\\L\\.dsh\\dsh-runtimes\\dsh-primary-runtime\\dependencies\\node\\bin\\node.exe'
+  const existing = new Set([
+    'D:\\Develop\\DeepSeek\\DeepSeek Harness.exe',
+    runtimeNode,
+  ])
+  const launched = nodeLauncher({
+    home: 'C:\\Users\\L\\.dsh',
+    platform: 'win32',
+    execPath: 'D:\\Develop\\DeepSeek\\DeepSeek Harness.exe',
+    env: { PATH: 'C:\\Windows\\System32' },
+    existsSync: (candidate) => existing.has(candidate),
+  })
+  assert.equal(launched.command, runtimeNode)
+  assert.equal(launched.env.ELECTRON_RUN_AS_NODE, undefined)
+})
+
+await test('nodeLauncher falls back to Electron with ELECTRON_RUN_AS_NODE only when no standalone node exists', () => {
+  const launched = nodeLauncher({
+    home: 'C:\\Users\\L\\.dsh',
+    platform: 'win32',
+    execPath: 'D:\\Develop\\DeepSeek\\DeepSeek Harness.exe',
+    env: { PATH: 'C:\\Windows\\System32' },
+    existsSync: (candidate) => candidate === 'D:\\Develop\\DeepSeek\\DeepSeek Harness.exe',
+  })
+  assert.equal(launched.command, 'D:\\Develop\\DeepSeek\\DeepSeek Harness.exe')
+  assert.equal(launched.env.ELECTRON_RUN_AS_NODE, '1')
 })
 
 // ---------------------------------------------------------------------------

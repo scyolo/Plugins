@@ -70,6 +70,55 @@ export function collectModelEntries(body) {
   return out
 }
 
+/**
+ * The dated backend release named by an upstream model description.
+ *
+ * `deepseek-v4.1-flash` remains the WorkBuddy request id. DeepSeek's 1214
+ * release changes the model served behind that id, not the id itself. Read
+ * the release advertised by each realm independently: during the rollout a
+ * realm may still explicitly describe 1017, which must not be overwritten by
+ * a global "latest" badge.
+ */
+export function backendRelease(model) {
+  const text = [model?.id, model?.name, model?.description, model?.descriptionZh, model?.descriptionEn]
+    .map(value => String(value ?? '')).join(' ')
+  const match = text.match(/\bv4\.1[-\s]*flash[-\s]*(\d{4})\b/i)
+  return match ? match[1] : ''
+}
+
+/**
+ * A response fingerprint is evidence of the backend release; a catalogue
+ * description is only a claim and can lag behind the rollout.
+ *
+ * WorkBuddy's stream may return only its stable logical model id, with no
+ * system_fingerprint or model_version. Do not infer 1214 from a 384K output
+ * limit or rewrite that logical id to a physical snapshot name.
+ */
+export function responseModelEvidence(payload, headers = {}) {
+  const metadata = { ...(headers || {}) }
+  // Explicit fingerprints take precedence over the logical model id.
+  if (payload?.system_fingerprint) metadata['x-system-fingerprint'] = payload.system_fingerprint
+  if (payload?.model_version) metadata['x-model-version'] = payload.model_version
+  if (payload?.model && typeof payload.model === 'string') metadata['x-model-id'] = payload.model
+  const candidates = []
+  for (const [key, value] of Object.entries(metadata)) {
+    const normalizedKey = String(key).toLowerCase().replaceAll('_', '-')
+    if (!['x-model-id', 'x-model-version', 'x-system-fingerprint', 'system-fingerprint', 'served-model', 'x-served-model'].includes(normalizedKey)) continue
+    const text = String(value ?? '').trim()
+    if (!text || text.toLowerCase() === 'deepseek-v4.1-flash') continue
+    if (/deepseek[-\s]*v4\.1[-\s]*flash/i.test(text)) candidates.push({ field: normalizedKey, value: text })
+  }
+  if (candidates.length === 0) return { status: 'unavailable', release: '', field: '', value: '' }
+  const candidate = candidates[0]
+  const match = candidate.value.match(/v4\.1[-\s]*flash[-\s]*(\d{4})\b/i)
+  return {
+    status: match ? 'fingerprint' : 'unrecognized',
+    release: match ? match[1] : '',
+    field: candidate.field,
+    value: candidate.value.slice(0, 160),
+  }
+}
+
 /** Parse one promotion into a display-ready shape, or null when unusable. */
 export function normalizePromotion(raw, now = new Date()) {
   if (!raw || typeof raw !== 'object' || raw.enabled === false) return null
@@ -106,6 +155,7 @@ export function normalizePromotion(raw, now = new Date()) {
     discountedCredits: discounted,
     validFrom,
     validUntil,
+    daily: Array.isArray(schedule.daily) ? schedule.daily : [],
     hoverText: String(
       (raw.hover && (raw.hover.textZh || raw.hover.text)) ?? '',
     ).trim(),
@@ -206,16 +256,17 @@ export function readTierPairs(body) {
 /**
  * Outbound aliases the intl exit applies to a model id.
  *
- * The gateway remaps `deepseek-v4.1-flash` → `deepseek-v4.1-flash-sg` on the intl
- * exit (hard-coded, `WB_INTL_MODEL_ALIAS` only turns it off). This matters for
- * routing: a model whose *list* price is free is not actually free if the request
- * that leaves the gateway names its paid sibling. The panel has no API to read
- * that map, so it is mirrored here — and the mirror is deliberately narrow: only
- * the one alias the gateway ships, so a wrong entry cannot silently mis-price
- * everything else.
+ * The gateway's intl alias is adaptive in current builds: if the live
+ * `/v3/config` advertises `deepseek-v4.1-flash`, the request keeps that id even
+ * though its static fallback still names the paid `-sg` sibling. Older builds,
+ * a forced alias, or an incomplete live catalogue still use that fallback.
+ * Routing must therefore use the same archived live catalogue as the gateway,
+ * not treat every enabled alias as an unconditional remap.
  *
  * `BYPASS_ALIAS_ENV` is the environment variable that disables it. When it is set
  * to a false-ish value the alias is off and this must return identity.
+ * `liveModelIds` is the advertised intl catalogue; omit it for the conservative
+ * legacy/unknown-catalogue behaviour.
  */
 export const INTL_OUTBOUND_ALIASES = {
   'deepseek-v4.1-flash': 'deepseek-v4.1-flash-sg',
@@ -233,10 +284,20 @@ export function intlAliasEnabled(env = process.env) {
  * On the intl exit this applies the gateway's own alias; every other realm, and
  * every id the alias does not name, passes through unchanged.
  */
-export function effectiveOutboundModel(modelId, realm, env = process.env) {
+export function effectiveOutboundModel(modelId, realm, env = process.env, liveModelIds) {
   const id = String(modelId ?? '').trim()
   if (String(realm ?? '') !== 'intl') return id
   if (!intlAliasEnabled(env)) return id
+  const raw = String(env.WB_INTL_MODEL_ALIAS ?? '').trim().toLowerCase()
+  const forced = ['1', 'true', 'yes', 'on', 'force'].includes(raw)
+  // With no live archive, preserve the gateway's static fallback. An explicitly
+  // forced alias bypasses the advertised catalogue, just as it does upstream.
+  if (!forced && liveModelIds !== undefined && liveModelIds !== null) {
+    const advertised = liveModelIds instanceof Set
+      ? liveModelIds
+      : new Set(Array.isArray(liveModelIds) ? liveModelIds : [])
+    if (advertised.has(id.toLowerCase())) return id
+  }
   return INTL_OUTBOUND_ALIASES[id] || id
 }
 
@@ -247,16 +308,17 @@ export function effectiveOutboundModel(modelId, realm, env = process.env) {
  * remaining free models exist only as a fallback behind it, and paid models come
  * last. Two details decide whether "free" is true:
  *
- *  * the intl alias — with the remap on, a Flash request leaves as the paid `-sg`
- *    build, so Flash is NOT free no matter what its list price says;
- *  * the running promotion — with the remap off but the promotion expired, Flash
- *    costs 0.11 again.
+ *  * the intl alias — when its fallback sends Flash to the paid `-sg` build,
+ *    Flash is NOT free no matter what its list price says. A live base-id entry
+ *    suppresses that fallback in current gateway builds;
+ *  * the price and running promotion are read independently — an expired
+ *    promotion cannot revoke a catalogue's explicit x0.00 price.
  *
  * `lead` names the model that should head the free block (Flash). It only takes
  * the front when it actually prices at 0; otherwise it falls in with the paid
  * fallbacks and the other free models lead instead.
  */
-export function freeFirstOrder(candidates, prices, lead, realm, env = process.env) {
+export function freeFirstOrder(candidates, prices, lead, realm, env = process.env, liveModelIds) {
   const list = (Array.isArray(candidates) ? candidates : [])
     .map(item => String(item ?? '').trim())
     .filter(Boolean)
@@ -270,7 +332,7 @@ export function freeFirstOrder(candidates, prices, lead, realm, env = process.en
   const priceOf = id => {
     // Charge what the *outbound* model costs, so an aliased-to-paid id is not
     // mistaken for free.
-    const outbound = effectiveOutboundModel(id, realm, env)
+    const outbound = effectiveOutboundModel(id, realm, env, liveModelIds)
     const row = prices && (prices[outbound] || prices[id])
     return row && Number.isFinite(row.value) ? row.value : null
   }
@@ -278,6 +340,11 @@ export function freeFirstOrder(candidates, prices, lead, realm, env = process.en
   const leadId = String(lead ?? '').trim()
   const free = unique.filter(isFree)
   const paid = unique.filter(id => !isFree(id))
+  const outboundLead = effectiveOutboundModel(leadId, realm, env, liveModelIds)
+  const demotionReason = unique.includes(leadId) && !isFree(leadId)
+    ? (priceOf(leadId) === null ? 'unknown-price'
+      : (outboundLead !== leadId ? 'alias' : 'paid'))
+    : ''
 
   // The lead model heads the free block when it is genuinely free. A paid lead is
   // just another paid fallback and must not jump the queue.
@@ -293,16 +360,18 @@ export function freeFirstOrder(candidates, prices, lead, realm, env = process.en
     order,
     free,
     paid,
+    /** Why the preferred model was demoted, for an honest UI explanation. */
+    demotionReason,
     /** The model this plan wants first, whether or not it could be honoured. */
     lead: leadId,
     /** True when the lead model had to be demoted because it is not free. */
-    leadDemoted: Boolean(leadId) && !isFree(leadId),
+    leadDemoted: unique.includes(leadId) && !isFree(leadId),
     /** True when the order ends up reaching for a paid model at all. */
     hasPaidFallback: paid.length > 0,
     /** id → the model the gateway actually sends, for the ones that differ. */
     aliased: Object.fromEntries(
       unique
-        .map(id => [id, effectiveOutboundModel(id, realm, env)])
+        .map(id => [id, effectiveOutboundModel(id, realm, env, liveModelIds)])
         .filter(([id, out]) => out !== id),
     ),
   }
@@ -343,6 +412,9 @@ export function readUpstreamTruth(gatewayDir, publishedByRealm, now = new Date()
       models.push({
         id,
         name: String(entry.name ?? '').trim(),
+        description: String(entry.descriptionZh ?? entry.descriptionEn ?? '').trim().slice(0, 1000),
+        backendRelease: backendRelease(entry),
+        maxOutputTokens: Number(entry.maxOutputTokens ?? 0) || 0,
         listCredits,
         listValue: real.listValue,
         credits: real.credits,

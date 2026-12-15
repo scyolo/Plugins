@@ -59,7 +59,7 @@ test('parseCredits reads the number out of every shape the upstream ships', () =
 test('modelsFromPayload keeps id/name/credits and drops malformed rows', () => {
   const models = modelsFromPayload({
     data: [
-      { id: 'deepseek-v4.1-flash', name: 'DeepSeek-V4.1-Flash', credits: 'x0.11', context_length: 1000000 },
+      { id: 'deepseek-v4.1-flash', name: 'DeepSeek-V4.1-Flash', descriptionZh: '已更新至 V4.1-Flash-1017最新版', credits: 'x0.11', context_length: 1000000 },
       { id: 'wordy', name: 'Wordy', credits: 'x1.33 credits' },
       { id: '', name: 'no id' },
       { id: 'dup', credits: 'x0.50' },
@@ -71,6 +71,7 @@ test('modelsFromPayload keeps id/name/credits and drops malformed rows', () => {
   assert.equal(models.length, 3)
   assert.deepEqual(models.map(m => m.id), ['deepseek-v4.1-flash', 'wordy', 'dup'])
   assert.equal(models[1].multiplier, 1.33)
+  assert.equal(models[0].description, '已更新至 V4.1-Flash-1017最新版')
   // First wins for a duplicate id: the list must not carry two prices for one model.
   assert.equal(models[2].multiplier, 0.5)
 })
@@ -188,6 +189,15 @@ test('compareRealms pairs the exits by model id and flags real differences', () 
   const cnOnly = rows.find(row => row.id === 'cn-only')
   assert.equal(cnOnly.verdict, 'cn-only')
   assert.equal(cnOnly.intl, null)
+})
+
+test('compareRealms retains separate backend-release descriptions for both exits', () => {
+  const { rows } = compareRealms(
+    [{ id: 'deepseek-v4.1-flash', description: 'V4.1-Flash-1017', multiplier: 0.11 }],
+    [{ id: 'deepseek-v4.1-flash', description: 'V4.1-Flash-1214', multiplier: 0 }],
+  )
+  assert.deepEqual(rows[0].descriptions, { cn: 'V4.1-Flash-1017', intl: 'V4.1-Flash-1214' })
+  assert.equal(rows[0].verdict, 'differs')
 })
 
 // ---- persistence -----------------------------------------------------------

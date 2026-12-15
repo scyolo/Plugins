@@ -2,21 +2,9 @@
 // harness receives. This is the path that produced the "LlmError status must be an integer"
 // banner: the failure object must survive `LlmError.fromFailure` and keep the upstream reason.
 
-import fs from 'node:fs'
-
 const ASSET = new URL('../lib/', import.meta.url).href
-// The harness's `dsh-llm` is not a dependency of this plugin: it ships with the DSH installation.
-// The default resolves it from the profile's `node_modules` (where a profile install puts it);
-// set DSH_LLM_LIB to point somewhere else, e.g. `file:///…/dsh/node_modules/@deepseek-ai/dsh-llm/lib/index.js`.
-const LLM = (() => {
-  if (process.env.DSH_LLM_LIB) return process.env.DSH_LLM_LIB
-  const candidates = [
-    new URL('../../../node_modules/@deepseek-ai/dsh-llm/lib/index.js', import.meta.url),
-    new URL('../../../node_modules/@deepseek-ai/dsh-llm/lib/index.mjs', import.meta.url),
-  ]
-  for (const candidate of candidates) if (fs.existsSync(candidate)) return candidate.href
-  return candidates[0].href
-})()
+const LLM = process.env.DSH_LLM_LIB
+  ?? 'file:///D:/Develop/DeepSeek/resources/app.asar/dsh/node_modules/@deepseek-ai/dsh-llm/lib/index.js'
 
 const { CodeArtsAdapter } = await import(ASSET + 'adapter.js')
 const { CodeArtsError } = await import(ASSET + 'upstream.js')

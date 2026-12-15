@@ -244,16 +244,134 @@ export function keeperStats(home = dshHome()) {
   }
 }
 
-/**
- * The executable to launch as Node. DSH Desktop is Electron, so its own binary can run as node
- * with ELECTRON_RUN_AS_NODE=1 — no dependency on the user having Node installed.
- */
-export function nodeLauncher() {
-  const desktop = process.env.DSH_DESKTOP_NODE_EXECUTABLE
-  if (desktop && desktop !== '' && fs.existsSync(desktop)) {
-    return { command: desktop, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } }
+function pathApi(platform) {
+  return platform === 'win32' ? path.win32 : path.posix
+}
+
+function isStandaloneNodeBinary(filePath, platform) {
+  if (!filePath || typeof filePath !== 'string') return false
+  const base = pathApi(platform).basename(filePath).toLowerCase()
+  return platform === 'win32' ? base === 'node.exe' : base === 'node'
+}
+
+function isInsideDirectory(candidate, directory, platform) {
+  if (!candidate || !directory) return false
+  const api = pathApi(platform)
+  const normalizedCandidate = api.resolve(candidate)
+  const normalizedDir = api.resolve(directory)
+  const lhs = platform === 'win32' ? normalizedCandidate.toLowerCase() : normalizedCandidate
+  const rhs = platform === 'win32' ? normalizedDir.toLowerCase() : normalizedDir
+  const prefix = rhs.endsWith(api.sep) ? rhs : `${rhs}${api.sep}`
+  return lhs === rhs || lhs.startsWith(prefix)
+}
+
+function stripElectronRunAsNode(env) {
+  const cleanEnv = { ...env }
+  delete cleanEnv.ELECTRON_RUN_AS_NODE
+  return cleanEnv
+}
+
+function electronInstallDirs(execPath, desktopExecutable, platform) {
+  const api = pathApi(platform)
+  const dirs = []
+  for (const binary of [execPath, desktopExecutable]) {
+    if (binary && !isStandaloneNodeBinary(binary, platform)) {
+      dirs.push(api.dirname(api.resolve(binary)))
+    }
   }
-  return { command: process.execPath, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } }
+  return dirs
+}
+
+function findExternalNodeExecutable({ home, env, execPath, platform, existsSync, avoidDirs }) {
+  const api = pathApi(platform)
+  const nodeName = platform === 'win32' ? 'node.exe' : 'node'
+  const delimiter = platform === 'win32' ? ';' : ':'
+  const seen = new Set()
+  const candidates = []
+
+  const addCandidate = (candidatePath) => {
+    if (!candidatePath || typeof candidatePath !== 'string') return
+    const trimmed = candidatePath.trim()
+    if (!trimmed) return
+    const key = platform === 'win32' ? trimmed.toLowerCase() : trimmed
+    if (seen.has(key)) return
+    seen.add(key)
+    candidates.push(trimmed)
+  }
+
+  if (isStandaloneNodeBinary(execPath, platform)) {
+    addCandidate(execPath)
+  }
+
+  const pathVar = env.PATH ?? env.Path ?? ''
+  for (const dir of String(pathVar).split(delimiter)) {
+    if (dir && dir.trim()) addCandidate(api.join(dir.trim(), nodeName))
+  }
+
+  if (platform === 'win32') {
+    const programFiles = env.ProgramFiles ?? env.PROGRAMFILES
+    const localAppData = env.LOCALAPPDATA ?? env.LocalAppData
+    if (programFiles) addCandidate(api.join(programFiles, 'nodejs', nodeName))
+    if (localAppData) addCandidate(api.join(localAppData, 'Programs', 'nodejs', nodeName))
+    addCandidate(api.join('C:\\Program Files\\nodejs', nodeName))
+    addCandidate(api.join('D:\\Program Files\\nodejs', nodeName))
+  } else {
+    addCandidate('/usr/local/bin/node')
+    addCandidate('/opt/homebrew/bin/node')
+    addCandidate('/usr/bin/node')
+  }
+
+  if (home) {
+    addCandidate(api.join(home, 'dsh-runtimes', 'dsh-primary-runtime', 'dependencies', 'node', 'bin', nodeName))
+    addCandidate(api.join(home, 'dsh-runtimes', 'dsh-primary-runtime', 'dependencies', 'node', nodeName))
+  }
+
+  const desktop = env.DSH_DESKTOP_NODE_EXECUTABLE
+  if (desktop && isStandaloneNodeBinary(desktop, platform)) {
+    addCandidate(desktop)
+  }
+
+  for (const candidate of candidates) {
+    if (!isStandaloneNodeBinary(candidate, platform)) continue
+    if (avoidDirs.some((dir) => isInsideDirectory(candidate, dir, platform))) continue
+    if (existsSync(candidate)) return candidate
+  }
+  return null
+}
+
+/**
+ * The executable to launch as Node.
+ *
+ * Prefers a standalone `node` binary outside the Electron install directory so a detached keeper
+ * never locks `DeepSeek Harness.exe` (or its install folder) during Windows NSIS updates. Falls
+ * back to Electron with `ELECTRON_RUN_AS_NODE=1` only when no standalone Node runtime is available.
+ */
+export function nodeLauncher({
+  home = dshHome(),
+  env = process.env,
+  execPath = process.execPath,
+  platform = process.platform,
+  existsSync = fs.existsSync,
+} = {}) {
+  const override = typeof env.DSH_CODEARTS_HUB_NODE === 'string' ? env.DSH_CODEARTS_HUB_NODE.trim() : ''
+  if (override && existsSync(override)) {
+    if (isStandaloneNodeBinary(override, platform)) {
+      return { command: override, env: stripElectronRunAsNode(env) }
+    }
+    return { command: override, env: { ...env, ELECTRON_RUN_AS_NODE: '1' } }
+  }
+
+  const desktop = typeof env.DSH_DESKTOP_NODE_EXECUTABLE === 'string' ? env.DSH_DESKTOP_NODE_EXECUTABLE.trim() : ''
+  const avoidDirs = electronInstallDirs(execPath, desktop, platform)
+  const externalNode = findExternalNodeExecutable({ home, env, execPath, platform, existsSync, avoidDirs })
+  if (externalNode) {
+    return { command: externalNode, env: stripElectronRunAsNode(env) }
+  }
+
+  if (desktop && existsSync(desktop)) {
+    return { command: desktop, env: { ...env, ELECTRON_RUN_AS_NODE: '1' } }
+  }
+  return { command: execPath, env: { ...env, ELECTRON_RUN_AS_NODE: '1' } }
 }
 
 /**
@@ -281,7 +399,7 @@ export function spawnKeeper({ home = dshHome(), scriptPath = keeperScriptPath(),
     clearKeeperState(home)
   }
 
-  const { command, env } = nodeLauncher()
+  const { command, env } = nodeLauncher({ home })
   let child
   try {
     child = spawn(command, [scriptPath, '--home', home], {

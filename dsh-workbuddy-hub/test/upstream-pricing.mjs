@@ -15,6 +15,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import {
+  backendRelease,
   catalogArchivePath,
   collectModelEntries,
   effectiveCredits,
@@ -25,6 +26,7 @@ import {
   readCatalogArchive,
   readPromotions,
   readTierPairs,
+  responseModelEvidence,
   readUpstreamTruth,
 } from '../lib/upstream-pricing.js'
 
@@ -46,7 +48,7 @@ const NOW = new Date('2026-12-02T00:00:00+08:00')
 function body(overrides = {}) {
   return {
     models: [
-      { id: 'deepseek-v4.1-flash', name: 'Deepseek-V4.1-Flash', credits: 'x0.00' },
+      { id: 'deepseek-v4.1-flash', name: 'Deepseek-V4.1-Flash', descriptionZh: '已更新至 V4.1-Flash-1017最新版', credits: 'x0.00' },
       { id: 'deepseek-v4.1-flash-sg', name: 'Deepseek-V4.1-Flash', credits: 'x0.11' },
       { id: 'hy4flash-free', name: 'Hy4 flash', credits: 'x0.00' },
       { id: 'glm-5.3', name: 'GLM-5.3', credits: 'x0.69' },
@@ -146,6 +148,34 @@ const PRICES = {
   'glm-5.3': { value: 0.69 },
 }
 
+test('1214 is a dated backend release, not a replacement WorkBuddy model id', () => {
+  assert.equal(backendRelease({ id: 'deepseek-v4.1-flash', descriptionZh: '已更新至 V4.1-Flash-1214最新版' }), '1214')
+  assert.equal(backendRelease({ id: 'deepseek-v4.1-flash', descriptionZh: '已更新至 V4.1-Flash-1017最新版' }), '1017')
+  assert.equal(backendRelease({ id: 'deepseek-v4.1-flash', name: 'DeepSeek-V4.1-Flash' }), '')
+})
+
+test('a real response fingerprint wins over stale catalogue text', () => {
+  const evidence = responseModelEvidence({ model: 'deepseek-v4.1-flash-1214', system_fingerprint: 'DeepSeek-V4.1-Flash-1214' })
+  assert.deepEqual(evidence, {
+    status: 'fingerprint', release: '1214', field: 'x-system-fingerprint', value: 'DeepSeek-V4.1-Flash-1214',
+  })
+})
+
+test('logical ids and 384K limits are not a model fingerprint', () => {
+  assert.equal(responseModelEvidence({ model: 'deepseek-v4.1-flash', max_output_tokens: 393216 }).status, 'unavailable')
+  assert.equal(responseModelEvidence({ model: 'deepseek-v4.1-flash', maxOutputTokens: 393216 }).release, '')
+  assert.equal(responseModelEvidence({ model: 'deepseek-v4.1-flash' }, { 'X-Model-Version': 'DeepSeek-V4.1-Flash-1214' }).release, '1214')
+})
+
+test('an expired free promotion does not revoke an explicit zero catalogue price', () => {
+  const later = new Date('2026-12-15T09:53:00+08:00')
+  const promotions = readPromotions(body(), later)
+  assert.equal(promotions[0].expired, true)
+  const real = effectiveCredits('deepseek-v4.1-flash', 'x0.00', promotions, later)
+  assert.equal(real.value, 0)
+  assert.equal(real.source, 'list')
+})
+
 test('a PAID preferred model is demoted behind the free block', () => {
   // This is the bug: Flash led the list and the alias turned it into the paid build.
   const ranked = freeFirstOrder(
@@ -200,6 +230,31 @@ test('WB_INTL_MODEL_ALIAS=0 turns the alias off', () => {
   assert.equal(effectiveOutboundModel('deepseek-v4.1-flash', 'intl', off), 'deepseek-v4.1-flash')
   assert.equal(intlAliasEnabled({}), true)
   assert.equal(intlAliasEnabled({ WB_INTL_MODEL_ALIAS: 'off' }), false)
+})
+
+test('the live intl base id bypasses the paid alias fallback', () => {
+  const live = ['deepseek-v4.1-flash', 'deepseek-v4.1-flash-sg']
+  assert.equal(effectiveOutboundModel('deepseek-v4.1-flash', 'intl', {}, live), 'deepseek-v4.1-flash')
+  assert.equal(effectiveOutboundModel('deepseek-v4.1-flash', 'intl', {}, []), 'deepseek-v4.1-flash-sg')
+  assert.equal(effectiveOutboundModel('deepseek-v4.1-flash', 'intl', { WB_INTL_MODEL_ALIAS: 'force' }, live), 'deepseek-v4.1-flash-sg')
+  const ranked = freeFirstOrder(
+    ['deepseek-v4.1-flash', 'hy4flash-free'], PRICES, 'deepseek-v4.1-flash', 'intl', {}, live,
+  )
+  assert.equal(ranked.leadDemoted, false)
+  assert.equal(ranked.free[0], 'deepseek-v4.1-flash')
+  assert.deepEqual(ranked.aliased, {})
+})
+
+test('a paid Flash is demoted without being blamed on an alias', () => {
+  const prices = {
+    'deepseek-v4.1-flash': { value: 0.11 },
+    'hy4flash-free': { value: 0 },
+  }
+  const ranked = freeFirstOrder(
+    ['deepseek-v4.1-flash', 'hy4flash-free'], prices, 'deepseek-v4.1-flash', 'cn',
+  )
+  assert.equal(ranked.leadDemoted, true)
+  assert.equal(ranked.demotionReason, 'paid')
 })
 
 test('a model that is free on paper but aliased to paid counts as PAID', () => {
@@ -297,6 +352,8 @@ test('readUpstreamTruth marks a gateway/upstream price mismatch', () => {
     assert.equal(flash.value, 0)
     assert.equal(flash.mismatch, true)
     assert.equal(flash.promotionLabel, 'Free now')
+    assert.equal(flash.backendRelease, '1017')
+    assert.equal(flash.description, '已更新至 V4.1-Flash-1017最新版')
     // A model the gateway prices the same way is not flagged.
     const sg = truth.realms.intl.models.find(m => m.id === 'deepseek-v4.1-flash-sg')
     assert.equal(sg.mismatch, false)

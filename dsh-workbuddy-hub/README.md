@@ -10,7 +10,7 @@ for the panel API** — it does not replace the gateway, does not proxy chat tra
 not touch the gateway's account or usage files.
 
 Verified against gateway **v2.1.3** (the portable build this was developed on) and
-**v2.3.5** (the current release). Every route added after v2.1.3 is optional at runtime: the
+**v2.7.1** (the latest release verified on 2026-12-15). Every route added after v2.1.3 is optional at runtime: the
 cards that need it simply do not render on an older gateway, so one plugin version serves
 both.
 
@@ -23,7 +23,7 @@ both.
 | 账号 Accounts | The account pool with the state that decides whether an account can serve — including **不可续期** (a revoked refresh token) and **临期积分** — filters for realm, state, pool, error code and free text; per-account enable/disable, test, check-in and delete; bulk actions; and **模型倍率**, a side-by-side reading of both exits' multipliers with change detection | `/accounts`, `/accounts/set`, `/accounts/set-all`, `/accounts/test`, `/accounts/checkin`, `/accounts/credits`, `/accounts/delete` |
 | 用量 Usage | Token/credit/request totals, success rate, cache hit rate, 24-hour token and request distribution, per-account aggregation, a pageable request list filterable by outcome, account, model and key, **latency percentiles** computed gateway-side, and the **credits-per-100M-tokens trend** | `/usage/recent`, `/usage/by-account`, `/usage/remaining`, `/usage/perf`, `/usage/model-credit-trend` |
 | 自动化 Automation | Scheduler toggle and manual run, bulk check-in / night run / cat travel / streak bonus / claim, growth-task progress per account, **成长计划连登天数** (the streak the 连登档位 is redeemed against) beside **加油站签到连签** (the Buddy sign-in streak) | `/scheduler`, `/scheduler/toggle`, `/scheduler/trigger`, `/tasks`, `/tasks/run`, `/tasks/night`, `/tasks/travel`, `/tasks/streak-bonus`, `/tasks/claim`, `/accounts/checkin`, `/quota-scan/run` |
-| 设置 Settings | Plugin connection (gateway URL, panel password, poll interval, auto-login, **update repository**), gateway process start/stop, the gateway's own settings (statistics timezone, model aliases), read-only API key list | Host `/api/workbuddy-hub/*`, `/settings`, `/settings/save` |
+| 设置 Settings | Plugin connection (gateway URL, panel password, poll interval, auto-login, **update repository**), gateway process start/stop, the gateway's own settings (statistics timezone, model aliases), API key creation, editing, deletion, reveal and copy | Host `/api/workbuddy-hub/*`, `/settings`, `/settings/save` |
 | 日志 Logs | Level and keyword search, auto-refresh, **export**, clear, log-store statistics | `/logs`, `/logs/export`, `/logs/clear` |
 | 更新 Updates | Version comparison against the maintained repository, release notes, **an 采纳建议 table that classifies every note between the running build and the newest release (CodeArts always skipped)**, opt-in daily checks, install/rollback **through the gateway's own update chain**, task progress, data-backup export, version history, manual update steps | Host `/api/workbuddy-hub/update*`, `/updates`, `/updates/check`, `/updates/install`, `/updates/rollback`, `/updates/backups`, `/settings/data-backup*` |
 
@@ -201,8 +201,10 @@ hand-run refresh is the way to bypass it.
 - The gateway's model catalog (`/v1/models`) is API-key protected, so the Gateway tab reports
   ready-model counts from `/health` rather than the full catalog; the alias table comes from
   `/settings`.
-- API keys are read-only here. Create and rotate them in the gateway's own dashboard
-  (`http://127.0.0.1:8788/`), so two writers cannot race the same list.
+- API keys can be created, edited and deleted here. Existing secrets are never pre-filled;
+  leaving the key blank preserves it. Reveal/copy requires the panel session. Save uses the
+  gateway's upsert contract with the full rows and explicit `deleted_api_key_ids`, so omitting
+  a row does not accidentally delete another key.
 - Tasks that must be completed for real in the phone app are surfaced but never simulated,
   matching the gateway's own policy.
 - The request list totals come from the gateway's bounded back-scan; when it truncates, the panel
@@ -258,6 +260,7 @@ The browser half is generated:
 ```sh
 node scripts/build-client.mjs   # src/client/*.js -> client.js
 node scripts/check.mjs          # lint + build + syntax + the checks below
+node scripts/check.mjs --fast   # same checks without live DSH Web / GUI probes
 ```
 
 `scripts/check.mjs` runs, in order: the static client lint, the build, a syntax
@@ -282,9 +285,12 @@ check, then one script per invariant that has broken before —
 | `credit-ui-check.mjs` | the snapshot line, the manual refresh and the receipts are actually on screen |
 | `render-check.mjs` | every module renders against live gateway payloads |
 
-The two live checks and `render-check.mjs` need the gateway running and a DSH Web host
-reachable (`DSH_WEB_URL`, else the common ports). `--fast` skips those;
-`test/host-routes.mjs` needs only the gateway.
+The GUI checks need a reachable DSH Web host (`DSH_WEB_URL`, else the common ports).
+`--fast` skips those, including `account-layout-check.mjs`; it does not make the
+other gateway or GitHub checks offline. `test/host-routes.mjs` needs the gateway
+and may contact GitHub for release discovery. The full (non-fast) command includes
+a real check-in and credit refresh. The workflow tests use synthetic data or a
+temporary DSH_HOME and do not print credentials.
 
 ## License
 
@@ -308,6 +314,43 @@ chosen before starting. `+ API Key` and `导入` remain separate — they add cr
 perform an interactive login.
 
 ### 真实报价：为什么要单独一列
+
+#### 2026-12-15：DeepSeek 1214 与双版现状
+
+DeepSeek 官方已发布 **V4.1-Flash-1214**，并明确 API 调用方式不变；它是后端模型版本，
+不是 WorkBuddy 新增的 `-1214` 调用 ID。本插件继续使用 WorkBuddy 的
+`deepseek-v4.1-flash`，不会擅自改写为 DeepSeek 官方 API 的 `deepseek-flash`，也不会把
+目录文案尚未声明的 1214 当成已上线事实，也不反过来把目录旧文案当成未升级证明。
+
+**模型指纹优先于目录文案**：WorkBuddy 的最小流式对话已实测返回 `HTTP 200`，
+但响应与响应头只提供逻辑 ID `deepseek-v4.1-flash`，没有 `system_fingerprint` 或
+`model_version`。因此两版后端是否为 1214 当前不能由该 API 证实；国际版的
+`maxOutputTokens=393216`（384K）仅是间接规格线索，也不能充当版本指纹。
+`lib/upstream-pricing.js` 的 `responseModelEvidence()` 只从实际响应的模型版本或
+指纹字段确认版本，不会把 384K 硬映射到 1214。
+
+价格必须按 WorkBuddy 自己的积分倍率读取，不能套用 DeepSeek 官方 API 的人民币价格：
+
+| WorkBuddy 目录（2026-12-15 09:57 +08:00 实时拉取） | 倍率 | 含义 |
+|---|---:|---|
+| 国内版 `deepseek-v4.1-flash` | `x0.11`（较早读取） | 当时为付费；后续本地缓存已暂时缺席，插件按当前目录显示，不硬填价格 |
+| 国际版 `deepseek-v4.1-flash` | `x0.00` | 目录价为 0；最小流式对话实测 `credit: 0`，仍受账号与配额限制 |
+| 国际版 `deepseek-v4.1-flash-sg` | `x0.11` | 付费通道，不是 1214 版本 ID |
+
+国际版旧的 `deepseek-v4.1-flash-free-now` 活动已于 **2026-12-15 00:00 +08:00** 到期。
+目录本身的 `x0.00` 与活动是两条独立证据：活动到期不会把目录零价自动改成收费，
+也不应再展示为「正在限免」。
+
+**12 月底的活动不是 DeepSeek**：现有配置中 `hy4flash-free` 的免费活动截止
+**2027-01-01 00:00 +08:00**（即 12 月 31 日结束）；这与 DeepSeek 的活动字段是两个
+不同模型、不同期限。面板按模型 ID 分开列出，避免串用。当前零积分的实测只证明本次
+请求，不构成永久或无限额承诺。
+
+新版网关的国际版别名是**自适应**的：live 目录直接提供基础 Flash ID 时保持原 ID；
+只有目录缺少它时才回退到付费 `-sg`。插件的免费优先排序同步这一规则，并按当前目录
+判断价格；设置里的旧「一律强制改名」说明已改为这个实际行为。
+
+下文保留早期网关强制改名问题的诊断记录，其中的价格与活动日期不再代表现状。
 
 `/v1/models` 是网关的**策展视图**，它和上游实际收费可能不一致，原因有两个：
 

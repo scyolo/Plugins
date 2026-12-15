@@ -554,7 +554,7 @@ function AutomationModule(props) {
           }, preferFlash ? '(已启用 · 先 Flash 后免费)' : '(关闭 · 直接使用免费模型)')),
 
         h('p', { className: 'wbx-auto-sub-note' },
-          '开启时先试 deepseek-v4.1-flash，失败后按当前渠道目录顺序切换免费模型；关闭时直接使用免费模型。手工指定的候选序列不受此开关影响。'),
+          '开启时先试 deepseek-v4.1-flash（WorkBuddy 调用 ID；后端版本以模型指纹为准），失败后按当前渠道目录顺序切换免费模型；关闭时直接使用免费模型。免费性以当前目录价、实际出站别名和计费结果为准，活动截止与配额另计；手工候选序列不受此开关影响。'),
 
         h('div', { className: 'wbx-auto-grid-2' },
           h(AutoTile, {

@@ -1,6 +1,6 @@
 # Warm dashboard design system — extracted from `wb-proxy/dashboard.html`
 
-Source: `wb-proxy/dashboard.html` in the local workbuddy2api-hub v2.0.1 build
+Source: `D:\Develop\WorkBuddy\workbuddy2api-hub-v2.0.1\wb-proxy\dashboard.html`
 (1,236,230 bytes / 21,838 lines, single inline-CSS + inline-JS file).
 
 Everything below is copied verbatim from the file. Line references are given so

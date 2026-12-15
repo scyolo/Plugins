@@ -55,6 +55,8 @@ export function normalizeModel(entry) {
   return {
     id,
     name: String(entry.name ?? '').trim().slice(0, 120),
+    description: String(entry.descriptionZh ?? entry.descriptionEn ?? '').trim().slice(0, 1000),
+    maxOutputTokens: Number(entry.max_output_tokens ?? 0) || 0,
     credits,
     multiplier: parseCredits(credits),
     context: Number(entry.context_length ?? 0) || 0,
@@ -339,6 +341,14 @@ export function compareRealms(cnModels, intlModels) {
     rows.push({
       id,
       name: (left?.name || right?.name || ''),
+      descriptions: {
+        cn: left?.description || '',
+        intl: right?.description || '',
+      },
+      maxOutputTokens: {
+        cn: left?.maxOutputTokens || 0,
+        intl: right?.maxOutputTokens || 0,
+      },
       cn: cnValue,
       intl: intlValue,
       cnCredits: left?.credits ?? '',

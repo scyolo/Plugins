@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "CodeArts hub",
-    "description": "A left-sidebar console for Huawei Cloud CodeArts inside DeepSeek Harness: an account pool with enable/weight/group/note/auto-renew controls, credential lifetime and renewal, model discovery and routing, local usage, automation jobs (renewal, check-in, catalog refresh, health sweep, ledger cleanup) and update checks with a configurable release source.",
+    "description": "Open CodeArts hub in the DSH left sidebar and sign in with a Huawei Cloud account to manage its account pool, credentials, model discovery and routing, local usage and automation. Credentials are sent to Huawei Cloud for sign-in, renewal, model discovery and chat. Keep-alive is on by default: a detached process refreshes eligible accounts every 20 minutes; disable it under Automation → Credential renewal, or set keepAlive to false. Disabling the plugin does not stop that detached process, so turn off keep-alive first. The roughly 30-day refresh-chain lifetime is an estimate; an expired or revoked chain requires signing in again. Manual release checks contact the configured public source; background checks are off by default.",
     "detail": "docs/DETAIL.md"
   },
   "nav": {
