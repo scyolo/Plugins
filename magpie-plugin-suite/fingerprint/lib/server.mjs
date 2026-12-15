@@ -594,7 +594,9 @@ export async function startService({
             if (!Array.isArray(input.rules) || typeof input.diagnostics !== "boolean") throw fail(400, "Invalid rule set");
             try {
               const saved = writeRules(dataDir, { rules: input.rules, diagnostics: input.diagnostics });
-              return withRevision(saved);
+              const payload = withRevision(saved);
+              emit("sessionRules", payload);
+              return payload;
             } catch (error) {
               if (error instanceof TypeError) throw fail(400, error.message);
               throw error;

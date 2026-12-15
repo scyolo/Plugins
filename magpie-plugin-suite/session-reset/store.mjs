@@ -56,8 +56,8 @@ const KINDS = ["archive", "native", "skipped", "error", "diagnostic"]
 const CODES = new Set([
   "archived", "cleaned", "below_threshold", "opaque_history", "history_reference_not_portable",
   "history_archive_nested", "history_not_portable", "history_boundary_unavailable", "archive_failed",
-  "counter_unavailable", "window_unknown", "native_signal", "upstream_error", "context_length_exceeded",
-  "session_turn_limit_exceeded",
+  "counter_unavailable", "window_unknown", "native_signal", "upstream_error", "request_incomplete",
+  "context_length_exceeded", "session_turn_limit_exceeded",
 ])
 const metrics = ["epoch", "modelTurnsBefore", "modelTurnsAfter", "userTurnsBefore", "userTurnsAfter",
   "archivedItems", "modelItemsSentBefore", "modelItemsSentAfter", "archiveMessagesAfter", "reasoningItems",

@@ -11,6 +11,11 @@ export function providerId(value) {
   return id !== "group" && /^[a-z0-9][a-z0-9._-]{0,127}$/.test(id) ? id : ""
 }
 
+export function matchProviderId(value) {
+  if (typeof value !== "string") return ""
+  return providerId(value.trim().replace(/#[a-z0-9._-]+$/i, ""))
+}
+
 function integer(value, field, low, high) {
   if (!Number.isInteger(value) || value < low || value > high) {
     throw new TypeError(`${field} 必须为 ${low} 至 ${high} 的整数`)
@@ -53,6 +58,6 @@ export function normalizeRules({ rules = [], diagnostics = false } = {}) {
 }
 
 export function activeRule(config, provider) {
-  const id = providerId(provider)
+  const id = matchProviderId(provider)
   return config.rules.find(rule => rule.providerId === id && rule.mode !== "off")
 }

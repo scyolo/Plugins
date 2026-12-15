@@ -252,6 +252,8 @@ function startEvents() {
       emit("row", data);
     } else if (name === "providers") {
       if (!applyProviders(data)) reloadBootstrap().catch(() => {});
+    } else if (name === "sessionRules") {
+      if (data?.rules) emit("sessionRules", data);
     } else if (name === "bank") {
       setBank(data);
     } else if (name === "popup") {

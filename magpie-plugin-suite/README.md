@@ -1,4 +1,4 @@
-# Magpie 工作台 1.1.0
+# Magpie 工作台 1.1.1
 
 一个插件提供九站账号接入、Responses 会话归档、Codex 原生压缩和模型指纹检测。面板授权与签到在 Windows、Magpie 0.1.6370 和 0.1.6462 上用模拟站点验证。
 
@@ -9,13 +9,13 @@
 **从 GitHub 安装**　在 PowerShell 运行以下命令。版本标签指向独立插件目录，请保留 `#` 后的完整版本号。
 
 ```powershell
-magpie plugin add "github:scyolo/Plugins#magpie-suite-v1.1.0"
+magpie plugin add "github:scyolo/Plugins#magpie-suite-v1.1.1"
 ```
 
-**从 ZIP 安装**　将安装包保存到准备长期存放插件的目录，在该目录打开 PowerShell。可对照发布页的 SHA-256 校验值核对下载文件。[下载 ZIP](https://github.com/scyolo/Plugins/releases/download/magpie-suite-v1.1.0/magpie-plugin-suite-1.1.0.zip) · [发布页](https://github.com/scyolo/Plugins/releases/tag/magpie-suite-v1.1.0)
+**从 ZIP 安装**　将安装包保存到准备长期存放插件的目录，在该目录打开 PowerShell。可对照发布页的 SHA-256 校验值核对下载文件。[下载 ZIP](https://github.com/scyolo/Plugins/releases/download/magpie-suite-v1.1.1/magpie-plugin-suite-1.1.1.zip) · [发布页](https://github.com/scyolo/Plugins/releases/tag/magpie-suite-v1.1.1)
 
 ```powershell
-Expand-Archive -LiteralPath .\magpie-plugin-suite-1.1.0.zip -DestinationPath .
+Expand-Archive -LiteralPath .\magpie-plugin-suite-1.1.1.zip -DestinationPath .
 magpie plugin add ".\Magpie-Plugin"
 ```
 

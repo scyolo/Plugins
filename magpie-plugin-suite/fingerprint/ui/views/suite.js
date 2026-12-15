@@ -19,6 +19,24 @@ export function navLabel(id) {
 const modes = () => ({ archive: tr("滚动归档", "Archive"), native: tr("原生压缩", "Native"), off: tr("关闭", "Off") });
 const kinds = () => ({ all: tr("全部类型", "All events"), archive: tr("归档", "Archive"), native: tr("压缩信号", "Compaction signal"),
   skipped: tr("跳过", "Skipped"), error: tr("异常", "Error"), diagnostic: tr("诊断", "Diagnostics") });
+const codeLabels = () => ({
+  archived: tr("已归档", "Archived"),
+  cleaned: tr("仅清理历史字段", "Cleaned only"),
+  below_threshold: tr("未达阈值，未归档", "Below threshold"),
+  native_signal: tr("已发送原生压缩信号", "Compaction signal sent"),
+  request_incomplete: tr("请求中断或客户端取消（详见 Magpie 路由）", "Interrupted or canceled (see Magpie routing)"),
+  upstream_error: tr("上游返回错误（详见 Magpie 路由）", "Upstream error (see Magpie routing)"),
+  session_turn_limit_exceeded: tr("命中站点轮次上限", "Provider turn limit exceeded"),
+  context_length_exceeded: tr("超出上下文窗口", "Context length exceeded"),
+  opaque_history: tr("跳过（含服务端会话引用）", "Skipped (opaque history)"),
+  history_reference_not_portable: tr("跳过（含远程条目引用）", "Skipped (remote reference)"),
+  history_archive_nested: tr("跳过（归档嵌套过深）", "Skipped (nested archive)"),
+  history_not_portable: tr("跳过（媒体或锚点过多）", "Skipped (history not portable)"),
+  history_boundary_unavailable: tr("跳过（无安全工具调用边界）", "Skipped (no safe boundary)"),
+  archive_failed: tr("归档处理异常", "Archive failed"),
+  counter_unavailable: tr("计数文件暂不可用", "Counter unavailable"),
+  window_unknown: tr("缺少窗口标识", "Window ID missing"),
+});
 const link = (label, href, cls = "") => h("a", { class: `suite-link ${cls}`, href }, label, icon("arrow", 15));
 const muted = (text) => h("p", { class: "suite-note", text });
 const title = (text) => h("h2", { class: "suite-heading", text });
@@ -125,7 +143,15 @@ export const overview = { mount(root) {
       h("div", { class: "suite-toolbar" }, title(tr("编程网关", "Coding gateways")), syncStatus, sync),
       muted(tr("在 Magpie 的供应商页管理账号、查看额度和签到。", "Manage accounts, view quota and check in under Providers in Magpie.")), rows);
     paint();
-    const off = [on("providers", paint), on("bank", paint)];
+    const off = [
+      on("providers", paint),
+      on("bank", paint),
+      on("sessionRules", (fresh) => {
+        if (!fresh?.rules) return;
+        config = fresh;
+        paint();
+      }),
+    ];
     return () => off.forEach((fn) => fn());
   });
 } };
@@ -141,6 +167,12 @@ function ruleSources(config) {
   return names;
 }
 const newRule = (providerId) => ({ providerId, mode: "off", maxModelTurns: 80, keepRecentModelTurns: 24, dropReasoning: true, turnLimit: 95, modelItemLimit: 95 });
+const isRuleValid = (rule) => {
+  const { maxModelTurns: max, keepRecentModelTurns: keep, turnLimit, modelItemLimit } = rule;
+  return [max, keep, turnLimit, modelItemLimit].every(Number.isInteger) &&
+    max >= 2 && max <= 95 && keep >= 1 && keep < max &&
+    turnLimit >= 1 && turnLimit <= 1000 && modelItemLimit >= 0 && modelItemLimit <= 1000;
+};
 
 export const sessions = { mount(root, route) {
   root.classList.add("suite");
@@ -162,43 +194,134 @@ export const sessions = { mount(root, route) {
     const list = h("div", { class: "rule-list" });
     const diagnostics = h("input", { type: "checkbox", checked: config.diagnostics });
     const status = h("span", { class: "suite-note", role: "status" });
-    let saving = false;
-    const save = button(tr("保存规则", "Save rules"), { variant: "primary", icon: "check", disabled: true, onClick: async () => {
+    let disposed = false;
+    let dirty = false;
+    let inFlight = false;
+    let pendingRetry = false;
+    let debounceTimer = 0;
+
+    const allDraftsValid = () => [...drafts.values()].every(isRuleValid);
+    const activeDraftCount = () => [...drafts.values()].filter((rule) => rule.mode !== "off").length;
+    function restoreNumericFields(rule) {
+      const fallback = ruleFor(config, rule.providerId) || newRule(rule.providerId);
+      if (!isRuleValid(rule)) {
+        rule.maxModelTurns = fallback.maxModelTurns;
+        rule.keepRecentModelTurns = fallback.keepRecentModelTurns;
+        rule.turnLimit = fallback.turnLimit;
+        rule.modelItemLimit = fallback.modelItemLimit;
+      }
+    }
+
+    async function flushSave({ manual = false } = {}) {
+      clearTimeout(debounceTimer);
+      debounceTimer = 0;
+      if (!dirty && !manual) return;
       for (const [id, rule] of drafts) {
-        const { maxModelTurns: max, keepRecentModelTurns: keep, turnLimit, modelItemLimit } = rule;
-        if (![max, keep, turnLimit, modelItemLimit].every(Number.isInteger) || max < 2 || max > 95 || keep < 1 || keep >= max ||
-            turnLimit < 1 || turnLimit > 1000 || modelItemLimit < 0 || modelItemLimit > 1000) {
-          current = id;
-          listedOnly.checked = false;
-          search.value = "";
-          showListed();
-          details.querySelector(":invalid")?.reportValidity();
-          throw new Error(`${names.get(id)} · ${tr("请检查阈值和保留数量", "Check thresholds and retained items")}`);
+        if (!isRuleValid(rule)) {
+          if (manual) {
+            current = id;
+            listedOnly.checked = false;
+            search.value = "";
+            showListed();
+            details.querySelector(":invalid")?.reportValidity();
+            throw new Error(`${names.get(id)} · ${tr("请检查阈值和保留数量", "Check thresholds and retained items")}`);
+          }
+          if (!disposed) {
+            save.disabled = false;
+            status.textContent = tr("请检查阈值和保留数量", "Check thresholds and retained items");
+          }
+          return;
         }
       }
-      saving = true;
-      panel.disabled = true;
-      try {
-        const saved = await request("PUT", "session/rules", { body: { revision: config.revision, diagnostics: diagnostics.checked, rules: [...drafts.values()] } });
-        config = saved;
-        drafts.clear();
-        for (const rule of config.rules) drafts.set(rule.providerId, { ...rule });
-        status.textContent = tr("已保存，下次请求生效", "Saved for the next request");
-        save.disabled = true;
-        draw();
-      } catch (error) {
-        if (error.status === 409) throw new Error(tr("其他窗口已更改规则，请刷新页面后再编辑", "Rules changed in another window. Refresh before editing."));
-        throw error;
-      } finally {
-        saving = false;
-        panel.disabled = false;
+      if (inFlight) {
+        pendingRetry = true;
+        return;
       }
-    } });
-    function markDirty() {
-      save.disabled = false;
-      status.textContent = tr("有未保存的更改", "Unsaved changes");
+      inFlight = true;
+      try {
+        do {
+          pendingRetry = false;
+          dirty = false;
+          if (!disposed) {
+            save.disabled = true;
+            status.textContent = tr("正在保存…", "Saving…");
+          }
+          const payload = {
+            revision: config.revision,
+            diagnostics: diagnostics.checked,
+            rules: [...drafts.values()].map((rule) => ({ ...rule })),
+          };
+          const saved = await request("PUT", "session/rules", { body: payload });
+          config = saved;
+          if (!dirty && !pendingRetry) {
+            drafts.clear();
+            for (const rule of config.rules) drafts.set(rule.providerId, { ...rule });
+          }
+        } while (dirty || pendingRetry);
+        if (!disposed) {
+          save.disabled = true;
+          status.textContent = tr("已保存，下次请求生效", "Saved for the next request");
+          disableAll.disabled = activeDraftCount() === 0;
+          if (details.contains(document.activeElement)) drawList();
+          else draw();
+        }
+      } catch (error) {
+        dirty = true;
+        const message = error.status === 409
+          ? tr("其他窗口已更改规则，请刷新页面后再编辑", "Rules changed in another window. Refresh before editing.")
+          : error.message || String(error);
+        if (!disposed) {
+          save.disabled = false;
+          status.textContent = tr("保存失败，请重试", "Save failed. Retry.");
+        }
+        if (manual) throw new Error(message);
+        if (!disposed) toast(message, "error");
+      } finally {
+        inFlight = false;
+      }
     }
-    diagnostics.addEventListener("change", markDirty);
+
+    function scheduleNumericSave() {
+      clearTimeout(debounceTimer);
+      if (!allDraftsValid()) return;
+      debounceTimer = setTimeout(() => { flushSave(); }, 600);
+    }
+
+    const save = button(tr("保存规则", "Save rules"), { variant: "primary", icon: "check", disabled: true, onClick: () => flushSave({ manual: true }) });
+    const disableAll = button(tr("全部关闭", "Disable all"), {
+      sm: true, variant: "ghost", disabled: activeDraftCount() === 0,
+      onClick: async () => {
+        const active = [...drafts.values()].filter((rule) => rule.mode !== "off");
+        if (!active.length) return;
+        const ok = await confirmDialog({
+          title: tr("关闭全部会话规则？", "Disable all session rules?"),
+          message: tr(`将把当前已启用的 ${active.length} 个供应商全部切换为「关闭」并立即保存。`,
+            `Switch all ${active.length} active providers to Off and save immediately.`),
+          confirm: tr("全部关闭", "Disable all"),
+          danger: true,
+        });
+        if (!ok) return;
+        for (const rule of active) {
+          restoreNumericFields(rule);
+          rule.mode = "off";
+          drafts.set(rule.providerId, rule);
+        }
+        dirty = true;
+        draw();
+        await flushSave({ manual: true });
+        toast(tr("已关闭全部会话规则", "All session rules disabled"), "ok");
+      },
+    });
+
+    function markDirty({ immediate = false, debounced = false } = {}) {
+      dirty = true;
+      save.disabled = false;
+      disableAll.disabled = activeDraftCount() === 0;
+      status.textContent = tr("有未保存的更改", "Unsaved changes");
+      if (immediate) flushSave();
+      else if (debounced) scheduleNumericSave();
+    }
+    diagnostics.addEventListener("change", () => markDirty({ immediate: true }));
     function matchingSites() {
       const live = listed();
       const term = search.value.trim().toLowerCase();
@@ -214,7 +337,7 @@ export const sessions = { mount(root, route) {
       fill(list, entries.map(([id, name]) => {
         const mode = drafts.get(id)?.mode || "off";
         return h("button", { type: "button", class: "rule-site", "aria-pressed": String(current === id), onClick: () => {
-          if (current === id || saving) return;
+          if (current === id) return;
           current = id;
           draw();
         } }, h("b", { class: "ellipsis", text: name }), h("span", { text: modes()[mode] }));
@@ -222,6 +345,7 @@ export const sessions = { mount(root, route) {
     }
     function draw(entries = matchingSites()) {
       drawList(entries);
+      disableAll.disabled = activeDraftCount() === 0;
       details.hidden = !entries.length;
       if (details.hidden) return;
       const active = list.querySelector('[aria-pressed="true"]');
@@ -229,28 +353,35 @@ export const sessions = { mount(root, route) {
         list.scrollLeft = active.offsetLeft - 10;
       }
       const rule = drafts.get(current) || newRule(current);
-      const update = (field, value) => {
+      const update = (field, value, opts) => {
         rule[field] = value;
         drafts.set(rule.providerId, rule);
-        markDirty();
+        markDirty(opts);
       };
       const numeric = (field, label, min, max, hint) => {
         const input = h("input", { class: "input mono", type: "number", value: rule[field], name: field, min, max, step: 1, required: true, "aria-label": label });
         input.addEventListener("input", () => {
-          update(field, input.valueAsNumber);
+          update(field, input.valueAsNumber, { debounced: true });
           if (field === "maxModelTurns") details.querySelector('[name="keepRecentModelTurns"]').max = Math.max(1, rule.maxModelTurns - 1);
+        });
+        input.addEventListener("change", () => {
+          if (isRuleValid(rule)) flushSave();
         });
         return h("label", { class: "rule-number" }, label, input, muted(hint));
       };
       const modeBar = h("div", { class: "rule-modes" }, Object.entries(modes()).map(([mode, label]) =>
         h("button", { type: "button", "aria-pressed": String(rule.mode === mode), onClick: () => {
           if (mode === rule.mode) return;
-          const invalid = details.querySelector(":invalid");
-          if (invalid) {
-            invalid.reportValidity();
-            return;
+          if (mode === "off") {
+            restoreNumericFields(rule);
+          } else {
+            const invalid = details.querySelector(":invalid");
+            if (invalid) {
+              invalid.reportValidity();
+              return;
+            }
           }
-          update("mode", mode);
+          update("mode", mode, { immediate: true });
           draw();
         } }, label)));
       let fields;
@@ -259,7 +390,7 @@ export const sessions = { mount(root, route) {
         h("div", { class: "rule-fields" },
           numeric("maxModelTurns", tr("归档阈值", "Archive threshold"), 2, 95, tr("2 至 95，建议 80", "2–95, default 80")),
           numeric("keepRecentModelTurns", tr("保留近期条目", "Keep recent items"), 1, rule.maxModelTurns - 1, tr("至少 1，须小于归档阈值", "At least 1, below threshold"))),
-        h("label", { class: "suite-check" }, h("input", { type: "checkbox", checked: rule.dropReasoning, onChange: (e) => update("dropReasoning", e.target.checked) }),
+        h("label", { class: "suite-check" }, h("input", { type: "checkbox", checked: rule.dropReasoning, onChange: (e) => update("dropReasoning", e.target.checked, { immediate: true }) }),
           tr("归档时去除历史推理条目", "Drop reasoning items when archiving")),
       ];
       else if (rule.mode === "native") fields = [
@@ -287,18 +418,37 @@ export const sessions = { mount(root, route) {
       h("div", { class: "suite-toolbar rule-filter" },
         search,
         h("label", { class: "suite-check" }, listedOnly, tr("仅显示网关已列出的供应商", "Listed providers only")),
+        disableAll,
         button(tr("同步模型", "Sync models"), { icon: "refresh", sm: true, onClick: async () => applyProviders(await api.syncProviders()) })),
       h("div", { class: "rules-layout" }, list, details),
       h("div", { class: "suite-toolbar" }, h("label", { class: "suite-check" }, diagnostics, tr("记录常规请求的诊断计数", "Log routine request metrics")), status, save));
     fill(root, h("div", { class: "suite-toolbar" }, title(tr("按供应商设置", "Configure each provider")), link(navLabel("activity"), "#/activity")),
-      muted(tr("规则仅用于 Responses。自动切换线路时，以实际处理请求的供应商为准。", "Rules apply to Responses requests at the provider selected for each attempt.")), panel);
+      muted(tr("规则仅用于 Responses，切换模式后自动保存。自动切换线路时，以实际处理请求的供应商为准。", "Rules apply to Responses requests and auto-save on change. Fallbacks use the actual provider.")), panel);
     draw();
     if (fromEvent) list.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
-    return on("providers", () => {
+    const offProviders = on("providers", () => {
       for (const [id, name] of ruleSources(config)) names.set(id, name);
       if (details.contains(document.activeElement)) drawList();
       else showListed();
     });
+    const offRules = on("sessionRules", (fresh) => {
+      if (!fresh?.rules || fresh.revision === config.revision || dirty || inFlight) return;
+      config = fresh;
+      drafts.clear();
+      for (const rule of config.rules) drafts.set(rule.providerId, { ...rule });
+      for (const [id, name] of ruleSources(config)) names.set(id, name);
+      diagnostics.checked = config.diagnostics;
+      save.disabled = true;
+      if (details.contains(document.activeElement)) drawList();
+      else draw();
+    });
+    return () => {
+      disposed = true;
+      clearTimeout(debounceTimer);
+      offProviders();
+      offRules();
+      if (dirty && !inFlight && allDraftsValid()) flushSave();
+    };
   });
 } };
 
@@ -330,6 +480,24 @@ function eventProgress(item) {
   return tr(`模型条目 ${modelProgress} · 用户消息 ${userProgress}`, `Model items ${modelProgress} · User messages ${userProgress}`);
 }
 
+function eventKindLabel(item) {
+  if (item.status === "failed") {
+    if (item.mode === "archive") return item.archivedItems > 0 ? tr("已归档", "Archived") : tr("未归档", "Not archived");
+    if (item.mode === "native") return tr("原生压缩", "Native");
+  }
+  return item.code === "cleaned" ? tr("清理", "Cleanup") : kinds()[item.kind] || item.kind;
+}
+
+function eventStatusLabel(item) {
+  if (item.status === "failed") {
+    if (item.code === "request_incomplete") return tr("请求中断 / 取消", "Interrupted / canceled");
+    if (item.code === "session_turn_limit_exceeded") return tr("命中轮次上限", "Turn limit hit");
+    if (item.code === "context_length_exceeded") return tr("上下文超限", "Context exceeded");
+    return tr("上游报错", "Upstream error");
+  }
+  return item.estimated ? tr("估算", "Estimated") : tr("完成", "Completed");
+}
+
 function eventDetail(item) {
   const pair = (before, after) => `${count(before)} → ${count(after)}`;
   const rows = item.mode === "archive" ? [
@@ -345,7 +513,7 @@ function eventDetail(item) {
     [tr("缓存 / 推理", "Cached / reasoning"), `${count(item.usage?.cached)} / ${count(item.usage?.reasoning)}`],
     [tr("缓存命中率", "Cache hit rate"), item.usage?.input ? `${(100 * item.usage.cached / item.usage.input).toFixed(1)}%` : "—"],
     [tr("耗时", "Duration"), `${count(item.durationMs)} ms`],
-    [tr("事件代码", "Code"), item.code || "—"],
+    [tr("处理结果", "Outcome"), item.code ? `${codeLabels()[item.code] || item.code} (${item.code})` : "—"],
   );
   return h("dl", { class: "event-fields" }, rows.map(([label, value]) => h("div", {}, h("dt", { text: label }), h("dd", { class: "mono", text: value }))));
 }
@@ -362,7 +530,7 @@ export const activity = { mount(root) {
   let clearMatches;
   const main = h("section", { class: "event-main" }, skeleton(4));
   fill(root, h("div", { class: "suite-toolbar" }, title(tr("会话事件", "Session events")), link(navLabel("sessions"), "#/sessions")),
-    muted(tr("每条记录显示当次请求的计数与阈值。归档按请求中的供应商估算，自动切换线路后可能不同。", "Each row shows the counts and thresholds for that request. Archive estimates use the requested provider. Fallbacks may differ.")), main);
+    muted(tr("每条记录显示当次请求的计数与阈值。仅记录触发归档、压缩信号或限额报错的请求（开启诊断后包含未达阈值请求），详细 HTTP 状态可在 Magpie 路由查看。", "Each row shows the counts and thresholds for that request. Routine below-threshold requests are logged only when diagnostics are enabled. Check Magpie routing for raw HTTP statuses.")), main);
   async function remove(item, total) {
     const filter = { provider, kind };
     const message = item ? `${item.provider} · ${item.time}` : `${provider || tr("所有供应商", "All providers")} · ${kinds()[kind]} · ${total}`;
@@ -393,8 +561,8 @@ export const activity = { mount(root) {
       const entries = result.items.map((item) => h("div", { class: "event-row" }, h("details", { dataset: { id: item.id }, open: expanded.has(item.id) },
         h("summary", {}, icon("right", 15),
           h("span", { class: "event-heading" }, h("b", { text: item.provider }),
-            h("span", { text: item.code === "cleaned" ? tr("清理", "Cleanup") : kinds()[item.kind] || item.kind }),
-            h("span", { class: "suite-note", text: item.status === "failed" ? tr("失败", "Failed") : item.estimated ? tr("估算", "Estimated") : tr("完成", "Completed") })),
+            h("span", { text: eventKindLabel(item) }),
+            h("span", { class: "suite-note", text: eventStatusLabel(item) })),
           h("time", { class: "mono suite-note", text: new Date(item.time).toLocaleString(resolveLang() === "zh" ? "zh-CN" : "en-US") }),
           h("span", { class: "event-progress", text: eventProgress(item) })),
         eventDetail(item)), h("div", { class: "event-actions" },

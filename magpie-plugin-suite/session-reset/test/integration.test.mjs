@@ -122,11 +122,12 @@ test("repacked history records expanded counts for both archive thresholds", asy
   assert.equal(event.userTurnsBefore, 80)
 })
 
-test("opaque history, unresolved references, compaction, prewarm and memory stay intact", async t => {
-  fixture(t)
+test("opaque history, unresolved references, remote compact, prewarm and memory stay intact while local compaction archives", async t => {
+  const dir = fixture(t)
+  writeRules(dir, { rules: [{ providerId: "native-site", mode: "native", turnLimit: 2 }] })
   for (const extra of [{ previous_response_id: "other" }, { conversation_id: "conv" },
     { conversation: { id: "conv" } }, { metadata: { request_kind: "memory" } },
-    { client_metadata: { request_kind: "prewarm" } }, { metadata: { compaction: {} } }]) {
+    { client_metadata: { request_kind: "prewarm" } }]) {
     const body = request(102, extra)
     assert.deepEqual((await start(body)).route("xingchi"), body)
   }
@@ -134,10 +135,78 @@ test("opaque history, unresolved references, compaction, prewarm and memory stay
   body.input.push({ type: "item_reference", id: "remote" })
   assert.deepEqual((await start(body)).route("xingchi"), body)
   body.input.pop()
-  body.input.push({ role: "user", content: "You are performing a CONTEXT CHECKPOINT COMPACTION." })
-  assert.deepEqual((await start(body)).route("xingchi"), body)
+  const compactPrompt = { role: "user", content: "You are performing a CONTEXT CHECKPOINT COMPACTION." }
+  body.input.push(compactPrompt)
+  const localCompact = await start({ ...body, client_metadata: { thread_id: "thread", window_id: "window" } })
+  // Native mode must not count or rewrite local compaction requests.
+  assert.equal(localCompact.ctx.request[MARKER].attempts, undefined)
+  assert.deepEqual(localCompact.route("native-site"), { ...body, client_metadata: { thread_id: "thread", window_id: "window" } })
+  assert.equal(middleware.onResponse(reply, localCompact.middle), undefined)
+  // Archive mode must archive oversized local compaction requests on /v1/responses
+  // while keeping the final compaction prompt native at the tail.
+  const archivedCompact = localCompact.route("xingchi")
+  assert.ok(archivedCompact.input.length < body.input.length)
+  assert.deepEqual(archivedCompact.input.at(-1), compactPrompt)
+  const metaCompact = await start(request(102, { metadata: { request_kind: "compaction", compaction: {} } }))
+  assert.ok(metaCompact.route("xingchi").input.length < 204)
+  assert.equal(middleware.onResponse({ error: { code: "session_turn_limit_exceeded" } }, metaCompact.middle), undefined)
   assert.equal(await hooks.onRequest(request(81), { protocol: "responses", path: "/v1/responses/compact" }), undefined)
   assert.equal(await hooks.onRequest(request(81), { protocol: "chat" }), undefined)
+})
+
+test("archive mode filters untouched below-threshold interruptions, distinguishes incomplete replies, matches pinned accounts and normalizes turn-limit errors", async t => {
+  const dir = fixture(t)
+  // Key-pinned provider IDs match the base provider rule without allowing '#' in saved rules.
+  assert.throws(() => writeRules(dir, { rules: [{ providerId: "xingchi#9c5b431d6b", mode: "off" }] }), TypeError)
+  const pinned = await start(request(85, { model: "xingchi#9c5b431d6b/private-model" }))
+  assert.ok(pinned.route("xingchi#9c5b431d6b").input.length < 170)
+  // Successful reply stays real (never inflated); turn-limit error normalizes for fallback recovery.
+  assert.equal(middleware.onResponse(reply, pinned.middle), undefined)
+  const turnErr = { error: { code: "session_turn_limit_exceeded", message: "reached 105 model turns" } }
+  assert.equal(middleware.onResponse(turnErr, pinned.middle).error.code, "context_length_exceeded")
+  assert.equal(middleware.onEvent({ type: "response.completed", response: reply }, pinned.middle), undefined)
+  assert.equal(middleware.onEvent({ type: "error", error: turnErr.error }, pinned.middle).error.code, "context_length_exceeded")
+  assert.equal(middleware.onResponse({ error: { code: "billing_error" } }, pinned.middle), undefined)
+
+  // Below-threshold cancel (499 -> success=false, reply=null) or generic error is not logged when diagnostics is off.
+  const shortCancel = await start(request(12))
+  shortCancel.ctx.success = false
+  hooks.onResponse(null, shortCancel.ctx)
+  const shortUpstream = await start(request(12))
+  shortUpstream.ctx.success = false
+  hooks.onResponse({ error: { code: "bad_gateway" } }, shortUpstream.ctx)
+  assert.equal(queryEvents(dir).total, 0)
+
+  // Below-threshold turn-limit error IS logged so the user knows to lower maxModelTurns.
+  const shortLimit = await start(request(57))
+  shortLimit.ctx.success = false
+  hooks.onResponse(turnErr, shortLimit.ctx)
+
+  // Archived request interrupted mid-stream records request_incomplete with archive stats preserved.
+  const archivedCancel = await start(request(85))
+  archivedCancel.ctx.success = false
+  hooks.onResponse(null, archivedCancel.ctx)
+
+  // Archived request with explicit error object records upstream_error.
+  const archivedErr = await start(request(85))
+  archivedErr.ctx.success = false
+  hooks.onResponse({ error: { code: "bad_gateway" } }, archivedErr.ctx)
+
+  const logged = queryEvents(dir).items
+  assert.equal(logged.length, 3)
+  const codes = logged.map(item => item.code).sort()
+  assert.deepEqual(codes, ["request_incomplete", "session_turn_limit_exceeded", "upstream_error"])
+  const incomplete = logged.find(item => item.code === "request_incomplete")
+  assert.ok(incomplete.archivedItems > 0)
+  assert.equal(incomplete.kind, "error")
+  assert.equal(incomplete.status, "failed")
+
+  // When diagnostics is enabled, below-threshold interruptions are logged.
+  writeRules(dir, { diagnostics: true, rules: [] })
+  const diagCancel = await start(request(12))
+  diagCancel.ctx.success = false
+  hooks.onResponse(null, diagCancel.ctx)
+  assert.equal(queryEvents(dir).total, 4)
 })
 
 test("mixed routing chooses the actual provider and native SSE preserves real input and output", async t => {
