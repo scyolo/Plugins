@@ -1,6 +1,6 @@
 {
   "name": "dsh-confluence-hub",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "private": true,
   "type": "module",
   "description": "汇流中枢 · 在 DSH 中管理 WorkBuddy 网关、CodeArts、11 个模型渠道、本机客户端和 API 账号。",
