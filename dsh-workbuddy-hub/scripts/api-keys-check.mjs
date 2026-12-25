@@ -44,6 +44,32 @@ check(/key: ''/.test(keysSource),
 check(/'intl'/.test(keysSource) && /'cn'/.test(keysSource),
   '07b-keys.js: the realm picker must offer both 国际版 and 国内版')
 
+// The dialog must keep its footer on screen and show its errors inside itself.
+// Both bugs made 保存 look dead: the button sat a full screen below the whitelists
+// (the whole dialog was one scroll box), and the "新 Key 必须填写密钥内容" notice
+// was rendered on the settings page, behind the modal backdrop.
+check(/wbx-modal--keys/.test(keysSource),
+  '07b-keys.js: the key dialog needs its own pinned-footer layout (wbx-modal--keys)')
+{
+  const bodyAt = keysSource.indexOf("className: 'wbx-keys-body'")
+  const footAt = keysSource.indexOf("className: 'wbx-keys-foot'")
+  check(bodyAt >= 0 && footAt > bodyAt,
+    '07b-keys.js: the scrolling body must come before the pinned footer')
+}
+check(/formError \? h\(Notice/.test(keysSource),
+  '07b-keys.js: save errors must render inside the dialog (formError), not only on the page behind the backdrop')
+check(/setFormError\('新 Key 必须填写密钥内容'\)/.test(keysSource),
+  '07b-keys.js: the empty-key validation must set the in-dialog error')
+check(/optionsGeneration/.test(keysSource) && /generation !== optionsGeneration\.current/.test(keysSource),
+  '07b-keys.js: an obsolete catalogue request must not overwrite a newer realm')
+check(/optionsError \? h\(Notice/.test(keysSource),
+  '07b-keys.js: catalogue failures must be visible, not disguised as an empty allow-list')
+check(/ref: dialogRef/.test(keysSource) && /onKeyDown: handleDialogKey/.test(keysSource)
+  && /inputRef: nameInputRef/.test(keysSource) && /returnFocusRef/.test(keysSource),
+  '07b-keys.js: focus must enter, stay inside and return from the dialog')
+check(/已保存，但列表刷新失败/.test(keysSource),
+  '07b-keys.js: a failed post-save refresh must not be reported as a failed save')
+
 // The account dialog: right field name, and it explains the CN-only rule.
 check(/\/accounts\/add-api-key/.test(accountsSource),
   '05-accounts.js: the add-api-key call is missing')

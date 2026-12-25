@@ -100,8 +100,10 @@ function Field(props) {
       placeholder: p.placeholder || '',
       disabled: p.disabled === true,
       autoComplete: 'off',
+      ref: p.inputRef || undefined,
       onChange: event => p.onChange && p.onChange(event.target.value),
-    }))
+    }),
+    p.hint ? h('span', { className: 'wbx-field-hint' }, p.hint) : null)
 }
 
 function SelectField(props) {
@@ -114,7 +116,8 @@ function SelectField(props) {
       value: p.value === undefined || p.value === null ? '' : String(p.value),
       disabled: p.disabled === true,
       onChange: event => p.onChange && p.onChange(event.target.value),
-    }, options.map(option => h('option', { key: str(option.value), value: str(option.value) }, str(option.label)))))
+    }, options.map(option => h('option', { key: str(option.value), value: str(option.value) }, str(option.label)))),
+    p.hint ? h('span', { className: 'wbx-field-hint' }, p.hint) : null)
 }
 
 function KV(props) {
@@ -301,7 +304,7 @@ function RatioBar(props) {
  * the card stops it; a generation counter drops results from a stale run so a
  * slow first response cannot overwrite a fresh one.
  */
-function useLoader(loader, deps, intervalMs) {
+function useLoader(loader, deps, intervalMs, enabled = true) {
   const [state, setState] = React.useState({ data: null, error: '', loading: true })
   const generation = React.useRef(0)
 
@@ -320,12 +323,14 @@ function useLoader(loader, deps, intervalMs) {
   }, deps || [])
 
   React.useEffect(() => {
-    let alive = true
+    if (!enabled) return
     void run()
-    if (!intervalMs) return () => { alive = false }
-    const id = setInterval(() => { if (alive) void run() }, intervalMs)
-    return () => { alive = false; clearInterval(id) }
-  }, [run, intervalMs])
+    const id = intervalMs ? setInterval(run, intervalMs) : null
+    return () => {
+      generation.current += 1
+      if (id !== null) clearInterval(id)
+    }
+  }, [run, intervalMs, enabled])
 
   return { ...state, reload: run }
 }

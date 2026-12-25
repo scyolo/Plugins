@@ -1,1 +1,3 @@
-![WorkBuddy hub console: an indigo-accented sidebar, a light grey main panel with a white header, navigation, statistic cards, account rows and a request list](preview.svg)
+![Confluence Hub channel selector, statistics and account list](preview.svg)
+
+Switch between WorkBuddy, CodeArts and connected channels in the header. Open **更多渠道** to select another client. Each channel uses the existing local DSH services for sign-in, model catalogs and quotas.

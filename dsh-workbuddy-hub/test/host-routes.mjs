@@ -8,63 +8,100 @@
 // the shipped code path: the loopback guard, the allow-lists, the JSON envelopes
 // and the file streaming.
 //
-// Needs the gateway running on its configured port. Everything it writes goes to a
-// temporary DSH_HOME, so the real profile is untouched.
-//
-//   node test/host-routes.mjs
+// node test/host-routes.mjs runs a loopback gateway with synthetic accounts.
+// Pass --live to use the configured gateway and GitHub for the full live check.
 import assert from 'node:assert/strict'
+import { once } from 'node:events'
 import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
+import { after, before, test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const root = path.resolve(here, '..')
 
-// A throwaway DSH_HOME: the module reads it when `apply()` runs, so it must be set
-// before the import below. The gateway connection (address + panel password) is
-// copied across so the routes that need a panel session are actually exercised —
-// without it every gateway call would answer 401 and the streaming path would go
-// untested. The password is copied, never printed.
-const realHome = process.env.DSH_HOME || path.join(process.env.USERPROFILE || process.env.HOME || '', '.dsh')
+const live = process.argv.includes('--live')
+const originalHome = process.env.DSH_HOME
+const originalAlias = process.env.WB_INTL_MODEL_ALIAS
+const originalFetch = globalThis.fetch
 const tempHome = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-wb-host-'))
-const tempState = path.join(tempHome, 'workbuddy-hub')
-fs.mkdirSync(tempState, { recursive: true })
 let gatewayConfigured = false
-try {
-  const real = JSON.parse(fs.readFileSync(path.join(realHome, 'workbuddy-hub', 'config.json'), 'utf8'))
-  fs.writeFileSync(path.join(tempState, 'config.json'), JSON.stringify({
-    baseUrl: real.baseUrl,
-    panelPassword: real.panelPassword,
-    gatewayDir: real.gatewayDir,
-    launcher: real.launcher,
-    autoLogin: true,
-    pollSeconds: 15,
-    modelWatchMinutes: 0,
-    intlModelAlias: real.intlModelAlias !== false,
-    updateRepo: real.updateRepo || 'niyouqianma/workbuddy2api-hub',
-  }, null, 2), 'utf8')
-  gatewayConfigured = Boolean(real.panelPassword)
-} catch {
-  // No saved connection: the credential-dependent checks below skip themselves.
-}
-process.env.DSH_HOME = tempHome
 
-let passed = 0
-async function test(name, fn) {
+function liveConnection() {
+  const home = originalHome || path.join(process.env.USERPROFILE || process.env.HOME || '', '.dsh')
   try {
-    await fn()
-    passed += 1
-    console.log(`PASS  ${name}`)
-  } catch (error) {
-    console.error(`FAIL  ${name}`)
-    throw error
+    const saved = JSON.parse(fs.readFileSync(path.join(home, 'workbuddy-hub', 'config.json'), 'utf8'))
+    const { baseUrl, panelPassword, gatewayDir, launcher, intlModelAlias, updateRepo } = saved
+    return { baseUrl, panelPassword, gatewayDir, launcher, intlModelAlias, updateRepo }
+  } catch {
+    return {}
+  }
+}
+
+const fixturePassword = 'fixture-panel-password'
+const fixtureToken = 'fixture-panel-token'
+const models = [
+  { id: 'deepseek-v4.1-flash', credits: 'x0.00', descriptionZh: 'V4.1-Flash-1214' },
+  { id: 'deepseek-v4.1-flash-sg', credits: 'x0.11' },
+]
+const gateway = http.createServer(async (req, res) => {
+  const json = (status, payload) => {
+    res.writeHead(status, { 'Content-Type': 'application/json', Server: 'wb-proxy/2.3.5' })
+    res.end(JSON.stringify(payload))
+  }
+  if (req.url === '/health') return json(200, { realm: 'cn' })
+  if (req.url === '/panel/login' && req.method === 'POST') {
+    let body = ''
+    for await (const chunk of req) body += chunk
+    if (JSON.parse(body).password !== fixturePassword) return json(401, {})
+    return json(200, { token: fixtureToken })
+  }
+  if (req.headers['x-panel-token'] !== fixtureToken) return json(401, {})
+  switch (req.url) {
+    case '/updates': return json(200, { current_version: '2.3.5' })
+    case '/settings': return json(200, { daily_chat_prefer_flash: true })
+    case '/v1/models?realm=cn':
+    case '/v1/models?realm=intl': return json(200, { data: models })
+    case '/logs/export':
+      res.writeHead(200, { 'Content-Type': 'text/plain', 'Content-Disposition': 'attachment; filename=log.txt' })
+      return res.end('fixture log')
+    default: return json(404, {})
+  }
+})
+
+async function listen(target) {
+  target.listen(0, '127.0.0.1')
+  await once(target, 'listening')
+}
+
+async function syntheticConnection() {
+  await listen(gateway)
+  // Exercise adaptive routing even when the invoking shell forces a paid alias.
+  delete process.env.WB_INTL_MODEL_ALIAS
+  globalThis.fetch = async url => {
+    assert.equal(url, 'https://api.github.com/repos/niyouqianma/workbuddy2api-hub/releases?per_page=20')
+    return Response.json([
+      { tag_name: 'v2.4.1', prerelease: true },
+      { tag_name: 'v2.4.0', html_url: 'https://github.com/niyouqianma/workbuddy2api-hub/releases/tag/v2.4.0' },
+    ])
+  }
+  const gatewayDir = path.join(tempHome, 'gateway')
+  const catalog = path.join(gatewayDir, 'catalog')
+  fs.mkdirSync(catalog, { recursive: true })
+  for (const realm of ['cn', 'intl']) {
+    fs.writeFileSync(path.join(catalog, 'product-config-' + realm + '.json'), JSON.stringify({ data: { models } }))
+  }
+  return {
+    baseUrl: 'http://127.0.0.1:' + gateway.address().port,
+    panelPassword: fixturePassword,
+    gatewayDir,
+    gatewayDirDetected: true,
   }
 }
 
 // ---- boot the plugin -------------------------------------------------------
-const plugin = await import(pathToFileURL(path.join(root, 'index.js')).href)
 const registered = new Map()
 const effects = []
 const ctx = {
@@ -74,21 +111,18 @@ const ctx = {
     effects.push(typeof fn === 'function' ? fn() : fn)
   },
   inject(names, callback) {
-    callback({
-      webServer: {
-        register({ kind, path: routePath, handler }) {
-          assert.equal(kind, 'exact')
-          registered.set(routePath, handler)
-          return () => registered.delete(routePath)
-        },
-      },
-    })
+    if (names.every(name => this[name])) return callback(this)
+  },
+  webServer: {
+    register({ kind, path: routePath, handler }) {
+      assert.equal(kind, 'exact')
+      assert.equal(registered.has(routePath), false, 'duplicate route: ' + routePath)
+      registered.set(routePath, handler)
+      return () => registered.delete(routePath)
+    },
   },
 }
 
-plugin.apply(ctx, {})
-
-const PORT = 4517
 const server = http.createServer((req, res) => {
   const handler = registered.get(req.url.split('?')[0])
   if (!handler) {
@@ -98,14 +132,44 @@ const server = http.createServer((req, res) => {
   }
   void handler(req, res)
 })
-await new Promise(resolve => server.listen(PORT, '127.0.0.1', resolve))
+before(async () => {
+  const connection = live ? liveConnection() : await syntheticConnection()
+  const tempState = path.join(tempHome, 'workbuddy-hub')
+  fs.mkdirSync(tempState)
+  fs.writeFileSync(path.join(tempState, 'config.json'), JSON.stringify({
+    ...connection, autoLogin: true, pollSeconds: 15, modelWatchMinutes: 0,
+  }), { mode: 0o600 })
+  gatewayConfigured = Boolean(connection.panelPassword)
+  process.env.DSH_HOME = tempHome
+  const plugin = await import(pathToFileURL(path.join(root, 'index.js')).href)
+  plugin.apply(ctx, {})
+  await listen(server)
+})
+
+after(async () => {
+  try {
+    for (const dispose of effects.reverse()) {
+      if (typeof dispose === 'function') await dispose()
+    }
+    assert.equal(registered.size, 0, 'all host routes must be released')
+  } finally {
+    for (const target of [server, gateway]) {
+      if (target.listening) await new Promise(resolve => target.close(resolve))
+    }
+    globalThis.fetch = originalFetch
+    if (originalHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = originalHome
+    if (originalAlias !== undefined) process.env.WB_INTL_MODEL_ALIAS = originalAlias
+    fs.rmSync(tempHome, { recursive: true, force: true })
+  }
+})
 
 function request(method, pathname, body) {
   return new Promise((resolve, reject) => {
     const text = body === undefined ? undefined : JSON.stringify(body)
     const req = http.request({
       host: '127.0.0.1',
-      port: PORT,
+      port: server.address().port,
       path: pathname,
       method,
       headers: text === undefined
@@ -130,7 +194,7 @@ function request(method, pathname, body) {
 }
 
 // ---- 1. every promised route is mounted ------------------------------------
-await test('the plugin mounts all of its routes', () => {
+test('the plugin mounts all of its routes', () => {
   const expected = [
     '/api/workbuddy-hub/status',
     '/api/workbuddy-hub/settings',
@@ -150,7 +214,7 @@ await test('the plugin mounts all of its routes', () => {
 
 // ---- 2. status carries the gateway build and the update answer -------------
 let statusPayload = null
-await test('/status reports the gateway build read from the Server header', async () => {
+test('/status reports the gateway build read from the Server header', async () => {
   const res = await request('GET', '/api/workbuddy-hub/status')
   assert.equal(res.status, 200)
   assert.equal(res.json.ok, true)
@@ -166,23 +230,26 @@ await test('/status reports the gateway build read from the Server header', asyn
   assert.equal(statusPayload.plugin.version, manifest.version)
 })
 
-await test('/status never exposes the panel password', () => {
-  // The throwaway DSH_HOME has no saved password, which is exactly why the only
-  // thing asserted here is that the *field* never reaches the page — a boolean
-  // "configured" flag is all the panel needs to draw the placeholder.
+test('/status never exposes the panel password', () => {
+  if (!live) {
+    assert.equal(statusPayload.gateway.version, '2.3.5')
+    assert.equal(statusPayload.config.panelPasswordConfigured, true)
+    assert.ok(!JSON.stringify(statusPayload).includes(fixturePassword))
+    assert.ok(!JSON.stringify(statusPayload).includes(fixtureToken))
+  }
   assert.equal('panelPassword' in statusPayload.config, false)
   assert.equal(typeof statusPayload.config.panelPasswordConfigured, 'boolean')
   assert.equal(JSON.stringify(statusPayload).includes('panelPassword'), true)
   assert.equal(/"panelPassword"\s*:/.test(JSON.stringify(statusPayload)), false)
 })
 
-await test('/status reports the update repository and whether it is applied', () => {
+test('/status reports the update repository and whether it is applied', () => {
   assert.equal(statusPayload.config.updateRepo, 'niyouqianma/workbuddy2api-hub')
   assert.equal('updateRepoApplied' in statusPayload.config, true)
 })
 
 // ---- 3. release discovery --------------------------------------------------
-await test('/update answers with a source, a policy and no secrets', async () => {
+test('/update answers with a source, a policy and no secrets', async () => {
   const res = await request('GET', '/api/workbuddy-hub/update')
   assert.equal(res.status, 200)
   const update = res.json.update
@@ -195,7 +262,7 @@ await test('/update answers with a source, a policy and no secrets', async () =>
   assert.ok(update.policy.startupBudget <= 6)
 })
 
-await test('/update/preferences saves the switch and the source', async () => {
+test('/update/preferences saves the switch and the source', async () => {
   const saved = await request('POST', '/api/workbuddy-hub/update/preferences', {
     background: true,
     source: { type: 'github', value: 'acme/fork' },
@@ -215,7 +282,7 @@ await test('/update/preferences saves the switch and the source', async () => {
   assert.equal(bad.json.update.source.invalid, true)
 })
 
-await test('restoring the maintained source makes it the default again', async () => {
+test('restoring the maintained source makes it the default again', async () => {
   const res = await request('POST', '/api/workbuddy-hub/update/preferences', {
     background: false,
     source: { type: 'github', value: 'niyouqianma/workbuddy2api-hub' },
@@ -225,7 +292,7 @@ await test('restoring the maintained source makes it the default again', async (
   assert.equal(res.json.update.background, false)
 })
 
-await test('a manual check returns the real latest stable release', async () => {
+test('a manual check returns the latest stable release', async () => {
   const res = await request('POST', '/api/workbuddy-hub/update/check', {})
   assert.equal(res.status, 200)
   const update = res.json.update
@@ -233,7 +300,7 @@ await test('a manual check returns the real latest stable release', async () => 
   // rate-limited per egress IP and a proxy can drop the connection outright; that
   // is an environment failure, not a code failure, so it is reported as a skip
   // rather than a red test. Everything else about the route is asserted below.
-  if (update.lastError) {
+  if (live && update.lastError) {
     assert.match(update.lastError, /network error|timeout|HTTP 40[0-9]|HTTP 429/,
       `unexpected check failure: ${update.lastError}`)
     console.log(`  SKIP  GitHub not reachable from here (${update.lastError}); the release-document shape was not asserted`)
@@ -244,6 +311,7 @@ await test('a manual check returns the real latest stable release', async () => 
     return
   }
   assert.equal(update.lastError, '')
+  if (!live) assert.equal(update.latestVersion, '2.4.0')
   assert.match(String(update.latestVersion), /^\d+\.\d+\.\d+$/)
   assert.ok(update.releases.length >= 1)
   assert.ok(update.releases.every(row => row.prerelease !== true))
@@ -264,7 +332,7 @@ await test('a manual check returns the real latest stable release', async () => 
   )
 })
 
-await test('the check and the preference route reject the wrong method', async () => {
+test('the check and the preference route reject the wrong method', async () => {
   for (const [method, pathname] of [
     ['GET', '/api/workbuddy-hub/update/check'],
     ['GET', '/api/workbuddy-hub/update/preferences'],
@@ -276,7 +344,7 @@ await test('the check and the preference route reject the wrong method', async (
 })
 
 // ---- 4. the file passthrough is a positive list ----------------------------
-await test('/download refuses every path outside the two export routes', async () => {
+test('/download refuses every path outside the two export routes', async () => {
   const refused = [
     '/v1/chat/completions',
     '/v1/models',
@@ -292,13 +360,13 @@ await test('/download refuses every path outside the two export routes', async (
   }
 })
 
-await test('/download streams the gateway log export as a file', async () => {
+test('/download streams the gateway log export as a file', async () => {
   if (!gatewayConfigured) {
     console.log('  SKIP  no saved panel password; the streaming path was not exercised')
     return
   }
   const res = await request('POST', '/api/workbuddy-hub/download', { path: '/logs/export' })
-  if (res.status === 502) {
+  if (live && res.status === 502) {
     console.log('  SKIP  gateway unreachable; the streaming path was not exercised')
     return
   }
@@ -307,11 +375,12 @@ await test('/download streams the gateway log export as a file', async () => {
   // A streamed file, not a JSON envelope: the whole point of the route.
   assert.equal(type.includes('application/json'), false)
   assert.ok(res.raw.length > 0)
+  if (!live) assert.equal(res.raw.toString(), 'fixture log')
   assert.match(String(res.headers['content-disposition'] || ''), /attachment/)
 })
 
 // ---- 5. the JSON passthrough still holds its own allow-list ----------------
-await test('/call refuses the data plane and traversal, admits panel routes', async () => {
+test('/call refuses the data plane and traversal, admits panel routes', async () => {
   const denied = [
     '/v1/chat/completions',
     '/accounts/../v1/chat/completions',
@@ -326,8 +395,12 @@ await test('/call refuses the data plane and traversal, admits panel routes', as
   assert.equal(allowed.json.ok, true)
 })
 
-await test('/call carries the gateway version through a probe', async () => {
+test('/call carries the gateway version through a probe', async () => {
   const res = await request('POST', '/api/workbuddy-hub/call', { path: '/updates', method: 'GET' })
+  if (!live) {
+    assert.equal(res.status, 200)
+    assert.equal(res.json.data?.current_version, '2.3.5')
+  }
   if (res.status === 200) {
     assert.equal(typeof res.json.data, 'object')
     // The gateway's own update chain reports its current version here; the panel
@@ -337,7 +410,7 @@ await test('/call carries the gateway version through a probe', async () => {
 })
 
 // ---- 6. settings round-trip, and the repository is validated ---------------
-await test('/settings accepts an owner/repo and rejects anything else', async () => {
+test('/settings accepts an owner/repo and rejects anything else', async () => {
   const good = await request('POST', '/api/workbuddy-hub/settings', { updateRepo: 'other/gw' })
   assert.equal(good.status, 200)
   assert.equal(good.json.config.updateRepo, 'other/gw')
@@ -348,7 +421,7 @@ await test('/settings accepts an owner/repo and rejects anything else', async ()
 })
 
 // ---- 6b. both realm catalogues and the free-first plan ---------------------
-await test('/models reads both exits without changing the gateway catalogue', async () => {
+test('/models reads both exits without changing the gateway catalogue', async () => {
   if (!gatewayConfigured) return
   const res = await request('POST', '/api/workbuddy-hub/models', { realm: 'both', refresh: false })
   assert.equal(res.status, 200)
@@ -356,13 +429,14 @@ await test('/models reads both exits without changing the gateway catalogue', as
   assert.equal(typeof res.json.upstream?.realms, 'object', 'POST must include the same upstream details as GET')
   for (const realm of ['cn', 'intl']) {
     const flash = res.json.upstream.realms[realm].models.find(row => row.id === 'deepseek-v4.1-flash')
+    if (!live) assert.equal(flash?.value, 0, realm)
     if (!flash) continue // The realm may withdraw the model; never invent a catalogue row.
     assert.equal(typeof flash.description, 'string')
     assert.ok(['', '1017', '1214'].includes(flash.backendRelease), 'only an advertised dated backend release is accepted')
   }
 })
 
-await test('/model-routing keeps a live free Flash ahead of the paid intl fallback', async () => {
+test('/model-routing keeps a live free Flash ahead of the paid intl fallback', async () => {
   if (!gatewayConfigured) return
   const res = await request('GET', '/api/workbuddy-hub/model-routing')
   assert.equal(res.status, 200)
@@ -379,11 +453,11 @@ await test('/model-routing keeps a live free Flash ahead of the paid intl fallba
 })
 
 // ---- 7. the loopback guard ------------------------------------------------
-await test('a non-loopback Host header is rejected', async () => {
+test('a non-loopback Host header is rejected', async () => {
   const res = await new Promise((resolve, reject) => {
     const req = http.request({
       host: '127.0.0.1',
-      port: PORT,
+      port: server.address().port,
       path: '/api/workbuddy-hub/status',
       method: 'GET',
       headers: { Host: 'evil.example.com' },
@@ -399,13 +473,3 @@ await test('a non-loopback Host header is rejected', async () => {
   assert.equal(res.status, 403)
   assert.equal(JSON.parse(res.raw).error, 'request-not-trusted')
 })
-
-// ---- teardown --------------------------------------------------------------
-for (const dispose of effects) {
-  try {
-    if (typeof dispose === 'function') dispose()
-  } catch { /* already gone */ }
-}
-await new Promise(resolve => server.close(resolve))
-fs.rmSync(tempHome, { recursive: true, force: true })
-console.log(`\nALL PASS (${passed})`)

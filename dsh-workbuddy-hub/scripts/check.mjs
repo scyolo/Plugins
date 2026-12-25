@@ -1,16 +1,25 @@
 // One command for the whole browser-bundle gate:
 //   node scripts/check.mjs        (lint → build → syntax → render all modules)
-// Add `--fast` to skip checks that require a live DSH Web host.
+// --fast runs with an empty profile and an isolated gateway fixture.
 import { spawnSync } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const fast = process.argv.includes('--fast')
+const env = { ...process.env }
+if (fast) {
+  // Some checks run static assertions before trying a saved panel connection.
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-wb-check-'))
+  env.DSH_HOME = profile
+  process.once('exit', () => fs.rmSync(profile, { recursive: true, force: true }))
+}
 
 function run(label, args) {
   process.stdout.write(`\n=== ${label}\n`)
-  const result = spawnSync(process.execPath, args, { stdio: 'inherit', cwd: path.resolve(here, '..') })
+  const result = spawnSync(process.execPath, args, { stdio: 'inherit', cwd: path.resolve(here, '..'), env })
   if (result.status !== 0) {
     console.error(`\nFAILED at: ${label}`)
     process.exit(result.status || 1)
@@ -20,6 +29,10 @@ function run(label, args) {
 run('lint sources', [path.join(here, 'lint-client.mjs')])
 run('build client.js', [path.join(here, 'build-client.mjs')])
 run('syntax check', ['--check', path.resolve(here, '..', 'client.js')])
+run('汇流中枢服务切换与离线隔离', [path.resolve(here, '..', 'test', 'unified-panel.mjs')])
+run('CodeArts 账号、模型与接管', [path.resolve(here, '..', 'test', 'codearts-standalone.mjs')])
+run('本机客户端与 API 账号', [path.resolve(here, '..', 'test', 'clients-standalone.mjs')])
+run('GitHub 授权与取消', [path.resolve(here, '..', 'test', 'github-standalone.mjs')])
 run('updates contract (版本发现 / 安装 / 降级)', [path.join(here, 'updates-check.mjs')])
 run('update adopt table (CodeArts 跳过)', [path.join(here, 'update-adopt-check.mjs')])
 run('account activity column (成长计划 / 加油站 按版本)', [path.join(here, 'account-activity-check.mjs')])
@@ -29,7 +42,11 @@ run('gateway adoption (pool_busy / 保留积分 / 媒体模型)', [path.join(her
 run('release discovery unit tests', [path.resolve(here, '..', 'test', 'updates.mjs')])
 run('model multiplier tests (解析 / 差分 / 巡检)', [path.resolve(here, '..', 'test', 'models.mjs')])
 run('upstream pricing tests (真实报价 / 活动 / 免费优先)', [path.resolve(here, '..', 'test', 'upstream-pricing.mjs')])
-run('host routes (真实 HTTP：/update /download /call)', [path.resolve(here, '..', 'test', 'host-routes.mjs')])
+run('gateway timeout policy (读 / 账号池动作 / 目录)', [path.resolve(here, '..', 'test', 'timeouts.mjs')])
+run('host routes (HTTP /update /download /call)', [
+  path.resolve(here, '..', 'test', 'host-routes.mjs'),
+  ...(fast ? [] : ['--live']),
+])
 run('realm sharing (总览 → 网关)', [path.join(here, 'realm-sharing-check.mjs')])
 run('streak (连续登录天数取账号快照)', [path.join(here, 'streak-check.mjs')])
 run('credit settle (签到后积分刷新)', [path.join(here, 'credit-settle-check.mjs')])

@@ -1,9 +1,14 @@
 {
   "name": "dsh-workbuddy-hub",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "private": true,
   "type": "module",
-  "description": "WorkBuddy 网关中枢 for DeepSeek Harness: a left-sidebar console for a local workbuddy2api-hub gateway — overview, gateway, accounts, usage, automation, settings, logs and release updates.",
+  "description": "汇流中枢 · 在 DSH 中管理 WorkBuddy 网关、CodeArts、11 个模型渠道、本机客户端和 API 账号。",
+  "peerDependencies": {
+    "@deepseek-ai/dsh-credentials": "^0.2.0-rc.1 || ^0.2.1-rc.1 || ^0.2.2-rc.1 || ^0.3.0-rc.1 || ^0.4.0-alpha.1",
+    "@deepseek-ai/dsh-llm": "^0.2.0-rc.1 || ^0.2.1-rc.1 || ^0.2.2-rc.1 || ^0.3.0-rc.1 || ^0.4.0-alpha.1",
+    "@deepseek-ai/schemastery": "^3.18.4"
+  },
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
@@ -26,7 +31,8 @@
   "scripts": {
     "build": "node scripts/build-client.mjs",
     "check": "node scripts/check.mjs",
-    "test": "node test/updates.mjs && node test/host-routes.mjs"
+    "test": "node scripts/check.mjs --fast",
+    "test:install": "node test/standalone-install.mjs"
   },
   "keywords": [
     "dsh",

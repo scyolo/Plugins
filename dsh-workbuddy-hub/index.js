@@ -15,6 +15,10 @@ import fs from 'node:fs'
 import http from 'node:http'
 import https from 'node:https'
 import path from 'node:path'
+import { applyCodeArts } from './lib/codearts/index.js'
+import { applyChannels } from './lib/channels/index.js'
+import { applyClients } from './lib/clients/index.js'
+import { applyGitHub } from './lib/github/index.js'
 import {
   GATEWAY_REPO_DEFAULT,
   UpdateChecker,
@@ -36,6 +40,10 @@ import {
   freeFirstOrder,
   readUpstreamTruth,
 } from './lib/upstream-pricing.js'
+import {
+  READ_TIMEOUT_MS,
+  gatewayTimeout,
+} from './lib/timeouts.js'
 
 export const name = 'dsh-workbuddy-hub'
 
@@ -48,12 +56,13 @@ const PLUGIN_VERSION = (() => {
   }
 })()
 
+// Per-call timeouts live in lib/timeouts.js: reads fail fast, account-pool
+// actions get a long budget, and catalogue pulls their own. A single 20 s
+// timeout used to turn a successful 22 s credit sweep into a false timeout.
 const API_PREFIX = '/api/workbuddy-hub'
 const DEFAULT_BASE_URL = 'http://127.0.0.1:8788'
 /** Stable WorkBuddy request id; 1214 upgrades the backend behind this id. */
 const DEEPSEEK_FLASH_MODEL = 'deepseek-v4.1-flash'
-/** Endpoints the panel reads; grouped only for the health summary. */
-const UPSTREAM_TIMEOUT_MS = 20_000
 
 const ROUTES = {
   status: `${API_PREFIX}/status`,
@@ -242,7 +251,7 @@ class GatewayClient {
   }
 
   /** Low-level JSON request against the gateway; `headers` may carry the panel token. */
-  request(method, pathname, { body, headers = {}, timeout = UPSTREAM_TIMEOUT_MS } = {}) {
+  request(method, pathname, { body, headers = {}, timeout = READ_TIMEOUT_MS } = {}) {
     const url = new URL(pathname, this.baseUrl)
     const transport = url.protocol === 'https:' ? https : http
     const payload = body === undefined ? undefined : JSON.stringify(body)
@@ -281,7 +290,7 @@ class GatewayClient {
           })
         },
       )
-      req.on('timeout', () => req.destroy(new Error(`网关 ${timeout} ms 未响应`)))
+      req.on('timeout', () => req.destroy(new Error(`网关 ${Math.round(timeout / 1000)} 秒未响应（${pathname}）`)))
       req.on('error', error => reject(error))
       if (payload !== undefined) req.write(payload)
       req.end()
@@ -311,7 +320,7 @@ class GatewayClient {
         headers,
         timeout,
       }, res => resolve({ status: res.statusCode ?? 0, headers: res.headers, stream: res }))
-      req.on('timeout', () => req.destroy(new Error(`网关 ${timeout} ms 未响应`)))
+      req.on('timeout', () => req.destroy(new Error(`网关 ${Math.round(timeout / 1000)} 秒未响应（${pathname}）`)))
       req.on('error', reject)
       req.end()
     })
@@ -345,13 +354,16 @@ class GatewayClient {
    * Call a gateway endpoint as the panel.
    *
    * `body` is only sent when defined. A 401 triggers one re-login and one retry, because the
-   * only common 401 here is a token the gateway forgot on restart.
+   * only common 401 here is a token the gateway forgot on restart. `timeout` is chosen per
+   * route by the caller (lib/timeouts.js): a credit sweep or a daily-task pass needs far
+   * longer than a polled read.
    */
-  async call(method, pathname, body) {
+  async call(method, pathname, body, { timeout = READ_TIMEOUT_MS } = {}) {
     const send = () =>
       this.request(method, pathname, {
         body,
         headers: this.token ? { 'X-Panel-Token': this.token } : {},
+        timeout,
       })
     let result
     try {
@@ -1128,7 +1140,9 @@ export function apply(ctx, config = {}) {
       const query = body.query && typeof body.query === 'object' ? body.query : null
       const target = query ? `${pathname}${toQueryString(query)}` : pathname
       const payload = method === 'GET' ? undefined : (body.body ?? {})
-      const result = await client.call(method, target, payload)
+      // One budget per route: a polled read should fail fast, while a credit
+      // sweep / task pass walks the account pool serially and can take minutes.
+      const result = await client.call(method, target, payload, { timeout: gatewayTimeout(method, pathname) })
       sendJson(res, result.ok ? 200 : (result.status || 502), {
         ok: result.ok,
         status: result.status,
@@ -1388,7 +1402,15 @@ export function apply(ctx, config = {}) {
 
     /** Read one realm's catalogue through the panel session. */
     async function readRealmCatalog(realm) {
-      const result = await client.call('GET', `/v1/models?realm=${encodeURIComponent(realm)}`)
+      // The gateway serves this from a 300 s cache, but a cache miss walks the
+      // upstream catalogue synchronously (two 10 s attempts, then a 30 s
+      // endpoint fallback), so this one read gets a catalogue-sized budget.
+      const result = await client.call(
+        'GET',
+        `/v1/models?realm=${encodeURIComponent(realm)}`,
+        undefined,
+        { timeout: gatewayTimeout('GET', '/v1/models') },
+      )
       if (!result.ok) {
         return { ok: false, realm, models: [], error: result.error || `HTTP ${result.status}`, needsLogin: result.needsLogin === true }
       }
@@ -1444,7 +1466,9 @@ export function apply(ctx, config = {}) {
           // Ask the gateway to re-pull the catalogue from upstream. It rate-limits
           // this to 30s per realm and answers 200 + ok:false with a reason when it
           // declines, which is a normal outcome here, not a failure of the panel.
-          const pulled = await client.call('POST', '/catalog/refresh', { realm })
+          const pulled = await client.call('POST', '/catalog/refresh', { realm }, {
+            timeout: gatewayTimeout('POST', '/catalog/refresh'),
+          })
           refreshNote = pulled.ok
             ? String(pulled.data?.msg || '已向上游重新拉取')
             : String(pulled.data?.msg || pulled.error || '网关未刷新目录')
@@ -1570,7 +1594,9 @@ export function apply(ctx, config = {}) {
       const order = requested.map(item => String(item ?? '').trim()).filter(Boolean).slice(0, 8)
       if (body.apply === true) {
         // `models: []` clears the key and returns the gateway to automatic mode.
-        const saved = await client.call('POST', '/settings/save', { daily_chat_models: order })
+        const saved = await client.call('POST', '/settings/save', { daily_chat_models: order }, {
+          timeout: gatewayTimeout('POST', '/settings/save'),
+        })
         if (!saved.ok) {
           sendJson(res, 200, { ok: false, error: saved.error || '保存失败', plan: plan[realm] })
           return
@@ -1606,6 +1632,13 @@ export function apply(ctx, config = {}) {
     // preference check, and disabling the plugin stops it outright.
     ctx.effect(() => updates.start(), 'dsh-workbuddy-hub: release discovery')
   })
+
+  // Provider management lives inside this plugin. The former CodeArts and OFM
+  // hosts can be disabled without removing these provider routes.
+  applyCodeArts(ctx, config.codearts)
+  applyChannels(ctx)
+  applyClients(ctx)
+  applyGitHub(ctx)
 }
 
 /** The gateway treats these prefixes as panel-only; anything else is the OpenAI data plane. */

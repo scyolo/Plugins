@@ -28,6 +28,13 @@ function arr(v) { return Array.isArray(v) ? v : [] }
 function num(v) { const n = Number(v); return Number.isFinite(n) ? n : 0 }
 function str(v) { return v === null || v === undefined ? '' : String(v) }
 function bool(v) { return v === true }
+function safeHubLink(value) {
+  try {
+    const url = new URL(value)
+    if (['https:', 'http:'].includes(url.protocol) && !url.username && !url.password) return url.href
+  } catch { /* Malformed links stay out of the page. */ }
+  return ''
+}
 function cx() {
   let out = ''
   for (let i = 0; i < arguments.length; i += 1) {
@@ -810,12 +817,24 @@ const CSS = `
 
 /* ---- page shell ---- */
 .wbx-page{box-sizing:border-box;height:100%;display:flex;flex-direction:column;overflow:hidden;background:var(--wbx-surface-page);color:var(--wbx-text);font-size:13px;line-height:1.55;-webkit-font-smoothing:antialiased;min-width:0}
-.wbx-head{flex:0 0 auto;display:flex;align-items:flex-start;gap:13px;flex-wrap:wrap;padding:15px 20px 12px;border-bottom:1px solid var(--wbx-border);background:var(--wbx-surface-card)}
+.wbx-head{flex:0 0 auto;display:flex;align-items:center;gap:10px 24px;flex-wrap:wrap;padding:14px 20px 10px;background:var(--wbx-surface-card)}
+.wbx-brand{display:flex;align-items:center;gap:10px}
 .wbx-head-mark{flex:0 0 auto;width:34px;height:34px;border-radius:10px;display:flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--wbx-accent) 10%,var(--wbx-surface-card));border:1px solid color-mix(in srgb,var(--wbx-accent) 28%,var(--wbx-border));color:var(--wbx-accent)}
-.wbx-head-text{flex:1 1 260px;min-width:0}
-.wbx-head-title{margin:0;font-size:15px;font-weight:600;letter-spacing:-.01em;color:var(--wbx-text)}
-.wbx-head-sub{margin:3px 0 0;font-size:12px;color:var(--wbx-text-2);max-width:88ch}
-.wbx-head-side{flex:0 0 auto;display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.wbx-head-title{margin:0;font-size:16px;font-weight:650;letter-spacing:0;color:var(--wbx-text)}
+.wbx-picker{position:relative;display:flex;align-items:stretch;gap:4px;min-width:0;max-width:calc(100% - 160px);padding:3px;border:1px solid var(--wbx-border);border-radius:10px;background:var(--wbx-surface-inset)}
+.wbx-sources{display:flex;flex-wrap:wrap;align-items:stretch;gap:2px;min-width:0}
+.wbx-source,.wbx-more{flex:1 0 auto;min-height:28px;padding:4px 12px;border:0;border-radius:7px;background:transparent;color:var(--wbx-text-2);font-size:12px;line-height:1.4;font-weight:600;white-space:nowrap;cursor:pointer}
+.wbx-more{display:flex;align-items:center;justify-content:center;gap:8px;flex:0 0 auto;font-weight:500}
+.wbx-more span{width:6px;height:6px;transform:translateY(-2px) rotate(45deg);border:solid currentColor;border-width:0 1.5px 1.5px 0}
+.wbx-more[aria-expanded="true"] span{transform:translateY(1px) rotate(225deg)}
+.wbx-more:hover,.wbx-more[aria-expanded="true"],.wbx-channel-option:hover{background:var(--wbx-surface-card);color:var(--wbx-accent)}
+.wbx-channel-options{position:absolute;top:calc(100% + 6px);left:-1px;z-index:10;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px;padding:7px;width:min(426px,calc(100cqw - 208px));max-height:min(60vh,390px);overflow:auto;border-radius:12px;background:var(--wbx-surface-card);border:1px solid var(--wbx-border);box-shadow:0 10px 26px #10182820}
+.wbx-channel-option{display:flex;align-items:center;justify-content:space-between;gap:5px;min-height:36px;text-align:left;padding:7px 11px;border:none;border-radius:7px;font-size:12.5px;background:none;cursor:pointer;overflow-wrap:anywhere}
+.wbx-channel-option:hover{background:var(--wbx-surface-inset)}
+.wbx-picker button:focus-visible{outline:2px solid var(--wbx-accent);outline-offset:-2px}
+.wbx-source:hover{color:var(--wbx-text);background:var(--wbx-surface-card)}
+.wbx-source[aria-pressed="true"]{background:var(--wbx-accent-fill);color:var(--wbx-on-fill)}
+.wbx-head-side{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-left:auto;min-width:0}
 .wbx-tabs{flex:0 0 auto;display:flex;gap:2px;padding:0 20px;border-bottom:1px solid var(--wbx-border);background:var(--wbx-surface-card);overflow-x:auto;scrollbar-width:none}
 .wbx-tabs::-webkit-scrollbar{display:none}
 .wbx-tab{height:36px;padding:0 12px;border:none;background:none;color:var(--wbx-text-2);font:inherit;font-size:12.5px;font-weight:500;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px;white-space:nowrap;display:inline-flex;align-items:center;gap:6px}
@@ -825,7 +844,39 @@ const CSS = `
 .wbx-tab:disabled{opacity:.45;cursor:not-allowed}
 .wbx-tab-count{font-size:10.5px;font-variant-numeric:tabular-nums;padding:0 5px;border-radius:999px;background:var(--wbx-surface-inset);color:var(--wbx-text-2)}
 .wbx-body{flex:1 1 auto;overflow:auto;min-height:0;padding:14px 20px 26px}
+.wbx-page{container-type:inline-size}
+@container (max-width: 760px){
+  .wbx-head{gap:8px;padding:10px 12px 6px}
+  .wbx-head-side{gap:4px}
+  .wbx-picker{width:100%;max-width:100%;order:1}
+  .wbx-sources{flex:1}
+  .wbx-channel-options{width:100%}
+  .wbx-source,.wbx-more{padding:5px 8px}
+  .wbx-tabs{padding:0 6px}
+  .wbx-tab{padding:0 10px}
+  .wbx-body{padding:12px}
+  .wbx-body .wbx-grid,.wbx-body .wbx-grid-wide{grid-template-columns:minmax(0,1fr)}
+}
 .wbx-stack{display:flex;flex-direction:column;gap:12px;min-width:0}
+.wbx-account-summary{display:flex;flex-direction:column;gap:8px;min-width:0;overflow-wrap:anywhere}
+.wbx-account-summary+.wbx-account-summary{padding-top:12px;border-top:1px solid var(--wbx-border)}
+.wbx-account-summary-line{overflow-wrap:anywhere;padding:5px 0}
+.wbx-account-summary-line+.wbx-account-summary-line{border-top:1px solid var(--wbx-border);padding-top:12px}
+.wbx-stats.wbx-trio{grid-template-columns:repeat(3,minmax(0,1fr))}
+.wbx-channel-account{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px}
+.wbx-channel-account>.wbx-row:last-child{grid-column:1/-1}
+.wbx-deadlines{display:grid;gap:8px 14px;grid-template-columns:repeat(3,minmax(0,1fr))}
+@container (max-width: 780px){
+  .wbx-deadlines{grid-template-columns:minmax(0,1fr);gap:2px}
+}
+@container (max-width: 540px){
+  .wbx-picker{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px}
+  .wbx-sources{display:contents}
+  .wbx-source,.wbx-more{white-space:normal;padding:5px 2px;overflow-wrap:anywhere}
+  .wbx-picker:has(.wbx-source:nth-child(3):last-child){grid-template-columns:repeat(2,minmax(0,1fr))}
+  .wbx-picker:has(.wbx-source:nth-child(4):last-child) .wbx-more{grid-column:span 2}
+}
+.wbx-page textarea.wbx-input{min-height:54px;padding:7px 9px;resize:vertical}
 
 /* ---- cards ---- */
 .wbx-card{border:1px solid var(--wbx-border);border-radius:13px;background:var(--wbx-surface-card);padding:12px 14px;display:flex;flex-direction:column;gap:10px;min-width:0}
@@ -875,6 +926,7 @@ const CSS = `
 .wbx-input:focus,.wbx-select:focus{outline:2px solid var(--wbx-accent);outline-offset:1px;border-color:var(--wbx-accent)}
 .wbx-field{display:flex;flex-direction:column;gap:4px;min-width:0}
 .wbx-field-label{font-size:11.5px;color:var(--wbx-text-2)}
+.wbx-field-hint{font-size:10.5px;color:var(--wbx-text-2);line-height:1.45}
 .wbx-search{max-width:240px}
 .wbx-switch{position:relative;flex:0 0 auto;width:30px;height:17px;border-radius:999px;background:var(--wbx-border-strong);border:1px solid transparent;cursor:pointer;transition:background .16s ease;padding:0}
 .wbx-switch::after{content:'';position:absolute;top:2px;left:2px;width:11px;height:11px;border-radius:50%;background:#fff;transition:transform .16s ease}
@@ -923,6 +975,11 @@ const CSS = `
 .wbx-table th{padding:7px 10px;text-align:left;font-size:11px;font-weight:600;color:var(--wbx-text-2);background:var(--wbx-surface-inset);white-space:nowrap;position:sticky;top:0;z-index:1;border-bottom:1px solid var(--wbx-border)}
 .wbx-table td{padding:6px 10px;border-top:1px solid var(--wbx-border);color:var(--wbx-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:230px}
 .wbx-table tbody tr:hover{background:color-mix(in srgb,var(--wbx-accent) 4%,var(--wbx-surface-card))}
+/* 模型调用 Key 的表格：密钥列用等宽字体并允许省略，操作列不换行、不撑宽。 */
+.wbx-table--keys{min-width:840px}
+.wbx-table--keys td:nth-child(3){font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px}
+.wbx-table--keys td:last-child{width:1%;white-space:nowrap}
+.wbx-table--keys td:last-child .wbx-row{flex-wrap:nowrap}
 .wbx-num{text-align:right;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-variant-numeric:tabular-nums}
 
 /* ---- account cards ---- */
@@ -1125,10 +1182,38 @@ const CSS = `
 .wbx-modal{width:min(560px,100%);max-height:82vh;overflow:auto;background:var(--wbx-surface-card);border:1px solid var(--wbx-border);border-radius:14px;padding:16px 18px;display:flex;flex-direction:column;gap:12px;box-shadow:0 12px 40px color-mix(in srgb,var(--wbx-text) 22%,transparent)}
 .wbx-modal-title{margin:0;font-size:14px;font-weight:600;color:var(--wbx-text)}
 .wbx-modal--wide{width:min(760px,100%)}
-.wbx-whitelist{max-height:200px;overflow:auto;display:flex;flex-direction:column;gap:8px;padding:8px 10px;border:1px solid var(--wbx-border);border-radius:8px;background:var(--wbx-surface-inset)}
+/* 模型调用 Key 的编辑弹窗：固定头尾、中间滚动的三段式。
+   以前整个弹窗只有一个滚动容器：46 个模型 + 6 个账号把「保存」推到一屏之外，
+   用户看不到按钮，以为保存不了。头尾固定后，按钮始终留在视口里。 */
+.wbx-modal--keys{width:min(820px,100%);max-height:min(88vh,840px);padding:0;gap:0;overflow:hidden}
+.wbx-keys-head{flex:0 0 auto;display:flex;align-items:flex-start;gap:10px;padding:14px 20px 11px;border-bottom:1px solid var(--wbx-border)}
+.wbx-keys-head-text{flex:1 1 auto;min-width:0}
+.wbx-keys-sub{margin:3px 0 0;font-size:11.5px;color:var(--wbx-text-2);line-height:1.55}
+.wbx-keys-x{flex:0 0 auto;width:26px;height:26px;border:0;border-radius:7px;background:transparent;color:var(--wbx-text-2);font-size:16px;line-height:1;cursor:pointer}
+.wbx-keys-x:hover{background:var(--wbx-surface-inset);color:var(--wbx-text)}
+.wbx-keys-body{flex:1 1 auto;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:12px;padding:14px 20px 16px}
+.wbx-keys-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px 14px;min-width:0}
+.wbx-keys-row--3{grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(150px,auto);align-items:end}
+.wbx-keys-toggle{display:flex;flex-direction:column;gap:4px;min-width:0}
+.wbx-keys-toggle-body{display:flex;align-items:center;height:30px}
+.wbx-keys-section{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;padding-top:2px}
+.wbx-keys-section-title{font-size:12px;font-weight:600;color:var(--wbx-text)}
+.wbx-keys-foot{flex:0 0 auto;display:flex;flex-direction:column;gap:8px;padding:11px 20px 12px;border-top:1px solid var(--wbx-border);background:var(--wbx-surface-inset)}
+.wbx-keys-foot-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.wbx-keys-foot-hint{flex:1 1 220px;min-width:0}
+@media (max-width:640px){
+  .wbx-keys-row,.wbx-keys-row--3{grid-template-columns:minmax(0,1fr)}
+}
+/* 白名单选择器：标题 + 已选计数 + 右侧工具，下面一块限高的可滚动清单。 */
+.wbx-pick{display:flex;flex-direction:column;gap:6px;min-width:0}
+.wbx-pick-head{display:flex;align-items:center;gap:7px;flex-wrap:wrap;min-width:0}
+.wbx-pick-title{font-size:12px;font-weight:600;color:var(--wbx-text)}
+.wbx-pick-tools{margin-left:auto;display:flex;align-items:center;gap:5px;flex-wrap:wrap;min-width:0}
+.wbx-pick-tools .wbx-input{width:190px;height:26px;font-size:11.5px;padding:0 8px}
+.wbx-whitelist{max-height:168px;overflow:auto;display:flex;flex-direction:column;gap:8px;padding:8px 10px;border:1px solid var(--wbx-border);border-radius:8px;background:var(--wbx-surface-inset)}
 .wbx-whitelist-group{display:flex;flex-direction:column;gap:4px}
 .wbx-whitelist-head{display:flex;align-items:center;gap:6px;font-size:11px}
-.wbx-whitelist-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:4px 10px}
+.wbx-whitelist-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:4px 10px}
 .wbx-whitelist-item{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--wbx-text);cursor:pointer;user-select:none;min-width:0}
 .wbx-whitelist-item span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wbx-textarea{width:100%;height:auto;min-height:130px;padding:9px 10px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;line-height:1.5;resize:vertical;border-radius:8px;border:1px solid var(--wbx-border-strong);background:var(--wbx-surface-inset);color:var(--wbx-text)}
@@ -1249,6 +1334,33 @@ const CSS = `
 .wbx-chip-btn{cursor:pointer;font:inherit;font-size:11px;line-height:1.5;border:1px solid color-mix(in srgb,var(--wbx-warn) 42%,var(--wbx-border));background:color-mix(in srgb,var(--wbx-warn) 8%,var(--wbx-surface-card));color:var(--wbx-warn);padding:1px 7px;border-radius:999px;white-space:nowrap}
 .wbx-chip-btn:hover{background:color-mix(in srgb,var(--wbx-warn) 16%,var(--wbx-surface-card))}
 .wbx-chip-btn:focus-visible{outline:2px solid var(--wbx-warn);outline-offset:2px}
+.wbx-channel{min-width:0}
+.wbx-channel-model{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-width:0;padding:2px 0;white-space:normal;overflow-wrap:anywhere}
+.wbx-channel-compact .wbx-table{min-width:0}
+.wbx-channel-compact td:first-child{white-space:normal;overflow-wrap:anywhere}
+.wbx-table.wbx-channel-accounts{min-width:920px}
+.wbx-channel-accounts td[data-col="账号"]{white-space:normal;overflow-wrap:anywhere}
+.wbx-channel-accounts td[data-col="操作"]{min-width:155px;max-width:280px}
+@container (max-width: 960px){
+  .wbx-table.wbx-channel-accounts,.wbx-channel-accounts tbody{display:block;min-width:0}
+  .wbx-channel-accounts thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  .wbx-channel-accounts tbody tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;padding:13px}
+  .wbx-channel-accounts tr+tr{border-top:1px solid var(--wbx-border)}
+  .wbx-channel-accounts td[data-col]{display:flex;flex-direction:column;gap:3px;min-width:0;max-width:none;padding:0;border:0;white-space:normal;overflow-wrap:anywhere}
+  .wbx-channel-accounts td::before{content:attr(data-col);color:var(--wbx-text-2);font-size:11px}
+  .wbx-channel-accounts td[data-col="账号"]{order:-2;grid-column:span 2;font-size:13px}
+  .wbx-channel-accounts td[data-col="状态"]{order:-1}
+  .wbx-channel-accounts td[data-col="有效期"]{grid-column:span 2}
+  .wbx-channel-accounts td[data-col="操作"]{grid-column:1/-1;flex-direction:row;align-items:center;gap:8px}
+}
+@container (max-width: 540px){
+  .wbx-channel-accounts tbody tr{grid-template-columns:repeat(2,minmax(0,1fr));padding:11px;gap:9px}
+  .wbx-channel-accounts td[data-col="账号"]{grid-column:1}
+  .wbx-channel-accounts td[data-col="有效期"]{grid-column:span 1}
+  .wbx-channel-accounts td[data-col="操作"]{padding-top:9px;border-top:1px solid var(--wbx-border)}
+  .wbx-channel-accounts td[data-col="操作"]::before{display:none}
+  .wbx-channel-compact .wbx-table :is(th,td){padding:6px 5px}
+}
 `
 
     // ===== src/client/03-ui.js =====
@@ -1354,8 +1466,10 @@ function Field(props) {
       placeholder: p.placeholder || '',
       disabled: p.disabled === true,
       autoComplete: 'off',
+      ref: p.inputRef || undefined,
       onChange: event => p.onChange && p.onChange(event.target.value),
-    }))
+    }),
+    p.hint ? h('span', { className: 'wbx-field-hint' }, p.hint) : null)
 }
 
 function SelectField(props) {
@@ -1368,7 +1482,8 @@ function SelectField(props) {
       value: p.value === undefined || p.value === null ? '' : String(p.value),
       disabled: p.disabled === true,
       onChange: event => p.onChange && p.onChange(event.target.value),
-    }, options.map(option => h('option', { key: str(option.value), value: str(option.value) }, str(option.label)))))
+    }, options.map(option => h('option', { key: str(option.value), value: str(option.value) }, str(option.label)))),
+    p.hint ? h('span', { className: 'wbx-field-hint' }, p.hint) : null)
 }
 
 function KV(props) {
@@ -1555,7 +1670,7 @@ function RatioBar(props) {
  * the card stops it; a generation counter drops results from a stale run so a
  * slow first response cannot overwrite a fresh one.
  */
-function useLoader(loader, deps, intervalMs) {
+function useLoader(loader, deps, intervalMs, enabled = true) {
   const [state, setState] = React.useState({ data: null, error: '', loading: true })
   const generation = React.useRef(0)
 
@@ -1574,12 +1689,14 @@ function useLoader(loader, deps, intervalMs) {
   }, deps || [])
 
   React.useEffect(() => {
-    let alive = true
+    if (!enabled) return
     void run()
-    if (!intervalMs) return () => { alive = false }
-    const id = setInterval(() => { if (alive) void run() }, intervalMs)
-    return () => { alive = false; clearInterval(id) }
-  }, [run, intervalMs])
+    const id = intervalMs ? setInterval(run, intervalMs) : null
+    return () => {
+      generation.current += 1
+      if (id !== null) clearInterval(id)
+    }
+  }, [run, intervalMs, enabled])
 
   return { ...state, reload: run }
 }
@@ -2367,7 +2484,7 @@ function OverviewModule(props) {
       'data-selected': selected ? 'true' : 'false',
       'aria-pressed': selected ? 'true' : 'false',
       title: selected ? '当前视图与默认出口' : `切换默认出口到${realmShort(realm)}并查看其请求`,
-      busy: busy === `切换出口 ${realm}`,
+      'aria-busy': busy === `切换出口 ${realm}`,
       onClick: () => selectRealm(realm),
     },
       h('div', { className: 'wbx-realm-head' },
@@ -6611,12 +6728,8 @@ function installStateTone(state) {
 /**
  * Classify a release note into what this plugin can actually act on.
  *
- * The 发布说明 is the *gateway's* changelog. This panel is a console for the
- * gateway's management API, not the gateway itself, so a note's usefulness depends
- * on whether the panel surfaces that area at all. In particular CodeArts is a
- * third-exit feature that lives in the gateway's own dashboard — the panel's
- * CodeArts page was removed deliberately, so those notes are skipped rather than
- * tempting the user into rebuilding a surface nobody maintains.
+ * 发布说明 covers the WorkBuddy gateway. Its built-in CodeArts exit has a
+ * separate release cycle from the DSH CodeArts service used by this panel.
  *
  * Verdicts:
  *   skip  — outside the panel's coverage (CodeArts, TTS/ASR, images, MCP, agents…)
@@ -7080,10 +7193,7 @@ function UpdatesModule(props) {
 
     // ================= 采纳建议（按本插件是否接管来分类） =================
     //
-    // 发布说明是整个网关的变更清单，而本插件不是网关本身：里面的 CodeArts 能力
-    // 面板并不接管（该页面已删除），如果只把说明原文摆出来，读者会以为这些改动
-    // 也会进到面板里。所以这里按「本插件是否采纳」逐条标注，CodeArts 一律跳过，
-    // 其余标为可采纳 / 已在用，并在底部给出跳过的原因。
+    // 网关内置的 CodeArts 出口与 DSH 的独立 CodeArts 服务各自更新。
     adoptableNotes.length > 0
       ? h(Card, {
           title: '采纳建议',
@@ -7105,8 +7215,7 @@ function UpdatesModule(props) {
                 h('td', null, item.text)))))),
           // The one-line reason belongs under the table, not repeated in every row.
           h('p', { className: 'wbx-muted' },
-            'CodeArts 相关改动全部跳过：本插件的 CodeArts 页面已移除，这些能力只在网关看板里使用，'
-            + '采纳进面板会引入一套不再维护的界面。其余条目按插件现有能力择要采纳，不影响网关自身升级。'),
+            '此处仅评估 WorkBuddy 网关的更新。DSH 的 CodeArts 服务请在「CodeArts → 更新」中查看。'),
         )
       : null,
 
@@ -7529,21 +7638,38 @@ function WhitelistPicker(props) {
   const ungrouped = visible.filter(item => !WHITELIST_KINDS.some(entry => entry.kind === str(obj(item).kind)))
   if (ungrouped.length > 0) groups.push({ kind: 'other', label: '其他', tone: 'idle', items: ungrouped })
 
-  return h('div', { className: 'wbx-field' },
-    h('span', { className: 'wbx-field-label' }, `${p.label}（${selected.size > 0 ? `${fmtInt(selected.size)} 项` : '不限'}）`),
-    options.length === 0
-      ? h('p', { className: 'wbx-muted' }, p.emptyHint || '暂无可选项')
-      : h('div', { className: 'wbx-stack' },
-          h('div', { className: 'wbx-row' },
+  return h('section', { className: 'wbx-pick' },
+    h('div', { className: 'wbx-pick-head' },
+      h('span', { className: 'wbx-pick-title' }, p.label || ''),
+      h(Chip, { tone: selected.size > 0 ? 'accent' : 'idle' },
+        selected.size > 0 ? `已选 ${fmtInt(selected.size)} 项` : '不限'),
+      options.length > 0
+        ? h('div', { className: 'wbx-pick-tools' },
             h('input', {
-              className: 'wbx-input wbx-input--mini',
+              className: 'wbx-input',
               placeholder: '筛选',
               value: filter,
               onChange: event => setFilter(event.target.value),
             }),
-            h(Btn, { mini: true, variant: 'quiet', onClick: () => p.onChange(visible.map(item => str(obj(item).value))) }, '全选当前'),
-            h(Btn, { mini: true, variant: 'quiet', onClick: () => p.onChange([]) }, '清空')),
-          h('div', { className: 'wbx-whitelist' }, groups.map(group =>
+            // 全选当前 = 把“当前筛选结果”并入已有选择，而不是替换掉筛选外的勾选。
+            // 替换语义会让用户先勾几个、再筛选全选时把前面的选择悄悄清掉。
+            h(Btn, {
+              mini: true,
+              variant: 'quiet',
+              title: '将当前筛选结果加入已选，不清除其它已选项',
+              onClick: () => {
+                const next = new Set(selected)
+                for (const item of visible) next.add(str(obj(item).value))
+                p.onChange([...next])
+              },
+            }, '全选当前'),
+            h(Btn, { mini: true, variant: 'quiet', onClick: () => p.onChange([]) }, '清空全部'))
+        : null),
+    options.length === 0
+      ? h('p', { className: 'wbx-muted' }, p.emptyHint || '暂无可选项')
+      : visible.length === 0
+        ? h('p', { className: 'wbx-muted' }, '没有匹配的选项')
+        : h('div', { className: 'wbx-whitelist' }, groups.map(group =>
             h('div', { key: group.kind, className: 'wbx-whitelist-group' },
               h('div', { className: 'wbx-whitelist-head' },
                 h(Chip, { tone: group.tone }, group.label),
@@ -7559,7 +7685,7 @@ function WhitelistPicker(props) {
                   }),
                   h('span', { className: 'wbx-mono' }, str(option.label) || value))
               }))))),
-  ))
+  )
 }
 
 /**
@@ -7575,6 +7701,24 @@ function ApiKeysCard(props) {
   const [busy, setBusy] = React.useState('')
   const [deleting, setDeleting] = React.useState('')
   const [revealed, setRevealed] = React.useState({})
+  // Validation / save errors belong INSIDE the dialog. `onNotice` renders at the
+  // top of the settings page, which the modal backdrop covers — a message sent
+  // there is invisible exactly when the user needs it.
+  const [formError, setFormError] = React.useState('')
+
+  // Only one Escape handler belongs to the dialog: the one on its root below.
+  // A window-level handler would fire together with the root handler.
+  const dialogOpen = draft !== null && draft !== undefined
+  React.useEffect(() => {
+    if (!dialogOpen) return undefined
+    const onKey = event => { if (event.key === 'Escape') setDraft(null) }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [dialogOpen])
+
+  // A stale error must not stick to the next edit: clear it as soon as the draft
+  // changes (typing, toggling a whitelist item, switching realm).
+  React.useEffect(() => { setFormError('') }, [draft])
 
   // Model options for the whitelist, per realm. Loaded once on first edit and
   // cached; a realm switch re-reads only that realm.
@@ -7582,9 +7726,64 @@ function ApiKeysCard(props) {
   const [modelOptions, setModelOptions] = React.useState([])
   const [accountOptions, setAccountOptions] = React.useState([])
   const [optionsLoading, setOptionsLoading] = React.useState(false)
+  const [optionsError, setOptionsError] = React.useState('')
+  // Only the newest catalogue read may update an open dialog. A slow request
+  // for 通用 must not overwrite the model list after the user switches to intl;
+  // closing the dialog also invalidates its in-flight reads.
+  const optionsGeneration = React.useRef(0)
+  const accountOptionsRef = React.useRef([])
+  const dialogRef = React.useRef(null)
+  const nameInputRef = React.useRef(null)
+  const returnFocusRef = React.useRef(null)
 
-  async function loadOptions(realm) {
+  React.useEffect(() => {
+    if (!dialogOpen) {
+      optionsGeneration.current += 1
+      return undefined
+    }
+    if (nameInputRef.current) nameInputRef.current.focus({ preventScroll: true })
+    return () => {
+      const target = returnFocusRef.current
+      returnFocusRef.current = null
+      if (target && target.isConnected) target.focus({ preventScroll: true })
+    }
+  }, [dialogOpen])
+
+  function handleDialogKey(event) {
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      setDraft(null)
+      return
+    }
+    if (event.key !== 'Tab' || !dialogRef.current) return
+    const focusable = Array.from(dialogRef.current.querySelectorAll(
+      'button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])',
+    )).filter(element => element.getClientRects().length > 0)
+    if (focusable.length === 0) {
+      event.preventDefault()
+      return
+    }
+    const first = focusable[0]
+    const last = focusable[focusable.length - 1]
+    const active = document.activeElement
+    if (event.shiftKey && (active === first || !dialogRef.current.contains(active))) {
+      event.preventDefault()
+      last.focus()
+    } else if (!event.shiftKey && (active === last || !dialogRef.current.contains(active))) {
+      event.preventDefault()
+      first.focus()
+    }
+  }
+
+  async function loadOptions(realm, refreshAccounts) {
+    const generation = ++optionsGeneration.current
     setOptionsLoading(true)
+    setOptionsError('')
+    // Do not leave the previous realm's choices on screen while this one loads.
+    setModelOptions([])
+    // A pending request may not finish after the dialog was closed (or its
+    // component remounted). Commit from a generation, never from the old realm.
+    const failures = []
     try {
       const realms = realm ? [realm] : ['intl', 'cn']
       const collected = []
@@ -7594,85 +7793,145 @@ function ApiKeysCard(props) {
           // allow-list, so both are loaded here. `/v1/media/models` is optional: a
           // gateway that does not expose it (or a text-only pool) must not break the
           // dialog, so a failure just leaves the chat models.
-          const chat = await gwData('/v1/models', { query: { realm: name } })
-          const options = arr(chat.payload.data).map(item => {
-            const model = obj(item)
-            return {
-              value: str(model.id),
-              label: str(model.id),
-              kind: 'chat',
-              hint: `${keyRealmLabel(name)} · 对话 · ${str(model.credits) || '倍率未知'}`,
-            }
-          })
           try {
-            const media = await gwData('/v1/media/models', { query: { realm: name } })
-            for (const entry of arr(media.payload.models)) {
-              const model = obj(entry)
-              const id = str(model.id)
-              if (!id) continue
-              options.push({
-                value: id,
-                label: id,
-                kind: mediaKind(model.tags),
-                hint: `${keyRealmLabel(name)} · ${arr(model.tags).map(str).join(', ') || '媒体'}`,
-              })
+            const chat = await gwData('/v1/models', { query: { realm: name } })
+            if (generation !== optionsGeneration.current) return
+            const options = arr(chat.payload.data).map(item => {
+              const model = obj(item)
+              return {
+                value: str(model.id),
+                label: str(model.id),
+                kind: 'chat',
+                hint: `${keyRealmLabel(name)} · 对话 · ${str(model.credits) || '倍率未知'}`,
+              }
+            })
+            try {
+              const media = await gwData('/v1/media/models', { query: { realm: name } })
+              if (generation !== optionsGeneration.current) return
+              for (const entry of arr(media.payload.models)) {
+                const model = obj(entry)
+                const id = str(model.id)
+                if (!id) continue
+                options.push({
+                  value: id,
+                  label: id,
+                  kind: mediaKind(model.tags),
+                  hint: `${keyRealmLabel(name)} · ${arr(model.tags).map(str).join(', ') || '媒体'}`,
+                })
+              }
+            } catch {
+              /* media catalogue unavailable: chat models alone are still useful */
             }
+            modelsByRealm.current[name] = options
           } catch {
-            /* media catalogue unavailable: chat models alone are still useful */
+            failures.push(`${keyRealmLabel(name)}模型目录`)
           }
-          modelsByRealm.current[name] = options
         }
         collected.push(...modelsByRealm.current[name])
       }
+      let nextAccounts = accountOptionsRef.current
+      if (refreshAccounts || nextAccounts.length === 0) {
+        try {
+          const accounts = await gwData('/accounts', { query: { realm: 'all' } })
+          if (generation !== optionsGeneration.current) return
+          nextAccounts = arr(accounts.payload.accounts).map(item => {
+            const account = obj(item)
+            const name = str(account.nickname) || shortId(account.uid)
+            return { value: str(account.uid), label: `${name} · ${keyRealmLabel(account.realm)}`, kind: 'account' }
+          })
+          accountOptionsRef.current = nextAccounts
+        } catch {
+          failures.push('账号列表')
+        }
+      }
+      if (generation !== optionsGeneration.current) return
       // Dedupe: the same id can exist on both exits.
       const seen = new Set()
       setModelOptions(collected.filter(item => (seen.has(item.value) ? false : seen.add(item.value))))
-      if (accountOptions.length === 0) {
-        const accounts = await gwData('/accounts', { query: { realm: 'all' } })
-        setAccountOptions(arr(accounts.payload.accounts).map(item => {
-          const account = obj(item)
-          const name = str(account.nickname) || shortId(account.uid)
-          return { value: str(account.uid), label: `${name} · ${keyRealmLabel(account.realm)}`, kind: 'account' }
-        }))
+      setAccountOptions(nextAccounts)
+      if (failures.length > 0) {
+        setOptionsError(`${failures.join('、')}未读取成功；已选限制会保留，未勾选仍表示不限。`)
       }
-    } catch {
-      /* an unavailable catalogue leaves the picker empty rather than failing the dialog */
+    } catch (error) {
+      if (generation === optionsGeneration.current) {
+        setOptionsError(`目录读取失败：${errText(error)}；已选限制会保留。`)
+      }
     } finally {
-      setOptionsLoading(false)
+      if (generation === optionsGeneration.current) setOptionsLoading(false)
     }
   }
 
-  function openNew() {
+  function openNew(event) {
+    returnFocusRef.current = event && event.currentTarget
     const next = newKeyDraft()
+    setFormError('')
     setDraft(next)
-    void loadOptions(next.realm)
+    void loadOptions(next.realm, true)
   }
 
-  function openEdit(item) {
+  function openEdit(event, item) {
+    returnFocusRef.current = event && event.currentTarget
     const next = keyDraftFrom(item)
+    setFormError('')
     setDraft(next)
-    void loadOptions(next.realm)
+    void loadOptions(next.realm, true)
   }
 
   async function save() {
     const current = draft
     if (!current) return
     if (current.isNew && !str(current.key).trim()) {
-      if (typeof p.onNotice === 'function') p.onNotice({ tone: 'bad', text: '新 Key 必须填写密钥内容' })
+      setFormError('新 Key 必须填写密钥内容')
       return
     }
+    for (const field of [
+      { label: '日 Token 限额', value: current.daily_token_limit, integer: false },
+      { label: '并发上限', value: current.concurrency_limit, integer: true },
+    ]) {
+      const raw = str(field.value).trim()
+      const value = raw === '' ? 0 : Number(raw)
+      if (!Number.isFinite(value) || value < 0 || (field.integer && !Number.isInteger(value))) {
+        setFormError(`${field.label}必须是${field.integer ? '非负整数' : '不小于 0 的数字'}，留空或填 0 表示不限`)
+        return
+      }
+    }
+    setFormError('')
     setBusy('save')
+    let saved = false
     try {
       const payload = { api_keys: keysPayload(rows, current) }
       const outcome = await gwAction('/settings/save', payload)
       if (!outcome.ok) throw new Error(outcome.message)
+      saved = true
+    } catch (error) {
+      const text = `保存失败：${errText(error)}`
+      setFormError(text)
+      if (typeof p.onNotice === 'function') p.onNotice({ tone: 'bad', text })
+    }
+    if (!saved) {
+      setBusy('')
+      return
+    }
+    try {
       setDraft(null)
       if (typeof p.onNotice === 'function') {
-        p.onNotice({ tone: 'ok', text: current.isNew ? '已新增 API Key' : '已保存 API Key' })
+        p.onNotice({ tone: 'ok', text: current.isNew ? '已新增 API Key，立即生效' : '已保存 API Key' })
       }
       if (typeof p.onChanged === 'function') await p.onChanged()
     } catch (error) {
-      if (typeof p.onNotice === 'function') p.onNotice({ tone: 'bad', text: `保存失败：${errText(error)}` })
+      if (typeof p.onNotice === 'function') p.onNotice({ tone: 'warn', text: `已保存，但列表刷新失败：${errText(error)}` })
+    } finally {
+      setBusy('')
+    }
+  }
+
+  async function reload() {
+    if (typeof p.onChanged !== 'function') return
+    setBusy('reload')
+    try {
+      await p.onChanged()
+    } catch (error) {
+      if (typeof p.onNotice === 'function') p.onNotice({ tone: 'bad', text: `刷新失败：${errText(error)}` })
     } finally {
       setBusy('')
     }
@@ -7726,12 +7985,12 @@ function ApiKeysCard(props) {
     side: h('div', { className: 'wbx-row' },
       h(Chip, { tone: 'idle' }, `${fmtInt(rows.length)} 个`),
       h(Btn, { mini: true, variant: 'primary', onClick: openNew }, '+ 新增 Key'),
-      h(Btn, { mini: true, busy: busy === 'reload', onClick: () => p.onChanged && p.onChanged() }, '刷新')),
+      h(Btn, { mini: true, busy: busy === 'reload', onClick: reload }, '刷新')),
   },
     rows.length === 0
       ? h(Empty, null, '还没有模型调用 Key；点「+ 新增 Key」创建一个。')
       : h('div', { className: 'wbx-table-wrap' },
-          h('table', { className: 'wbx-table' },
+          h('table', { className: 'wbx-table wbx-table--keys' },
             h('thead', null, h('tr', null,
               h('th', null, '名称'),
               h('th', null, '版本'),
@@ -7760,7 +8019,7 @@ function ApiKeysCard(props) {
                 h('td', { className: 'wbx-num' }, num(item.concurrency_limit) > 0 ? fmtInt(item.concurrency_limit) : '—'),
                 h('td', null, h(Chip, { tone: item.enabled === false ? 'idle' : 'ok' }, item.enabled === false ? '已停用' : '启用')),
                 h('td', null, h('div', { className: 'wbx-row' },
-                  h(Btn, { mini: true, variant: 'quiet', onClick: () => openEdit(item) }, '编辑'),
+                  h(Btn, { mini: true, variant: 'quiet', onClick: event => openEdit(event, item) }, '编辑'),
                   h(Btn, {
                     mini: true,
                     variant: 'quiet',
@@ -7778,67 +8037,105 @@ function ApiKeysCard(props) {
 
     draft
       ? h('div', { className: 'wbx-modal-backdrop', onClick: () => setDraft(null) },
-          h('div', { className: 'wbx-modal wbx-modal--wide', onClick: event => event.stopPropagation() },
-            h('h3', { className: 'wbx-modal-title' }, draft.isNew ? '新增模型调用 Key' : `编辑 Key · ${str(draft.name) || str(draft.masked)}`),
-            h('div', { className: 'wbx-form' },
-              h(Field, {
-                label: '名称',
-                value: draft.name,
-                placeholder: '例如 DSH-国际版',
-                onChange: value => setDraft({ ...draft, name: value }),
-              }),
-              h(SelectField, {
-                label: '版本（决定这个 Key 能派给哪个号池）',
-                value: draft.realm,
-                options: KEY_REALM_OPTIONS,
-                onChange: value => {
-                  setDraft({ ...draft, realm: value })
-                  void loadOptions(value)
-                },
-              }),
+          h('div', {
+            className: 'wbx-modal wbx-modal--keys',
+            ref: dialogRef,
+            role: 'dialog',
+            'aria-modal': 'true',
+            'aria-label': draft.isNew ? '新增模型调用 Key' : '编辑模型调用 Key',
+            onKeyDown: handleDialogKey,
+            onClick: event => event.stopPropagation(),
+          },
+            h('div', { className: 'wbx-keys-head' },
+              h('div', { className: 'wbx-keys-head-text' },
+                h('h3', { className: 'wbx-modal-title' },
+                  draft.isNew ? '新增模型调用 Key' : `编辑 Key · ${str(draft.name) || str(draft.masked)}`),
+                h('p', { className: 'wbx-keys-sub' },
+                  draft.isNew
+                    ? '填好密钥和版本后保存，这个 Key 会立即出现在列表里并可用于调用网关。'
+                    : '「密钥内容」留空会保留已保存的密钥，其它字段按这里填的覆盖。')),
+              h('button', {
+                type: 'button',
+                className: 'wbx-keys-x',
+                'aria-label': '关闭',
+                onClick: () => setDraft(null),
+              }, '×')),
+            h('div', { className: 'wbx-keys-body' },
+              h('div', { className: 'wbx-keys-row' },
+                h(Field, {
+                  label: '名称',
+                  inputRef: nameInputRef,
+                  value: draft.name,
+                  placeholder: '例如 DSH-国际版',
+                  onChange: value => setDraft({ ...draft, name: value }),
+                }),
+                h(SelectField, {
+                  label: '版本',
+                  hint: '决定这个 Key 的请求能派给哪个号池',
+                  value: draft.realm,
+                  options: KEY_REALM_OPTIONS,
+                  onChange: value => {
+                    setDraft({ ...draft, realm: value })
+                    void loadOptions(value)
+                  },
+                })),
               h(Field, {
                 label: draft.isNew ? '密钥内容' : '密钥内容（留空保持不变）',
+                hint: draft.isNew ? '客户端调用网关时带上的 Bearer 密钥' : undefined,
                 type: 'password',
                 value: draft.key,
                 placeholder: draft.isNew ? '粘贴要签发的 Key，例如 sk-...' : `当前 ${str(draft.masked) || '已保存'}，留空则不修改`,
                 onChange: value => setDraft({ ...draft, key: value }),
               }),
-              h('div', { className: 'wbx-row' },
+              h('div', { className: 'wbx-keys-row wbx-keys-row--3' },
                 h(Field, {
-                  label: '日 Token 限额（M，0 = 不限）',
+                  label: '日 Token 限额（M）',
+                  hint: '0 = 不限',
                   value: draft.daily_token_limit,
                   onChange: value => setDraft({ ...draft, daily_token_limit: value }),
                 }),
                 h(Field, {
-                  label: '并发上限（0 = 不限）',
+                  label: '并发上限',
+                  hint: '0 = 不限',
                   value: draft.concurrency_limit,
                   onChange: value => setDraft({ ...draft, concurrency_limit: value }),
-                })),
-              h(SwitchLine, {
-                checked: draft.enabled !== false,
-                onChange: value => setDraft({ ...draft, enabled: value }),
-              }, '启用这个 Key'),
+                }),
+                h('div', { className: 'wbx-keys-toggle' },
+                  h('span', { className: 'wbx-field-label' }, '状态'),
+                  h('div', { className: 'wbx-keys-toggle-body' },
+                    h(SwitchLine, {
+                      checked: draft.enabled !== false,
+                      onChange: value => setDraft({ ...draft, enabled: value }),
+                    }, '启用这个 Key')))),
+              h('div', { className: 'wbx-keys-section' },
+                h('span', { className: 'wbx-keys-section-title' }, '白名单'),
+                h('span', { className: 'wbx-muted' }, '留空表示不限；勾选后只放行选中的模型与账号')),
               optionsLoading
                 ? h('p', { className: 'wbx-muted' }, '正在读取该版本的模型目录…')
                 : null,
+              optionsError ? h(Notice, { tone: 'warn' }, optionsError) : null,
               h(WhitelistPicker, {
                 label: '模型白名单',
                 value: draft.models,
                 options: modelOptions,
-                emptyHint: '还没有读到模型目录；留空表示不限模型',
+                emptyHint: optionsLoading ? '正在读取模型目录…' : '当前没有可显示的模型；已选限制仍会保留',
                 onChange: value => setDraft({ ...draft, models: value }),
               }),
               h(WhitelistPicker, {
                 label: '账号白名单',
                 value: draft.accounts,
                 options: accountOptions,
-                emptyHint: '没有读到账号列表；留空表示不限账号',
+                emptyHint: optionsLoading ? '正在读取账号列表…' : '当前没有可显示的账号；已选限制仍会保留',
                 onChange: value => setDraft({ ...draft, accounts: value }),
               })),
-            h('div', { className: 'wbx-row' },
-              h(Btn, { mini: true, onClick: () => setDraft(null) }, '取消'),
-              h(Btn, { mini: true, variant: 'primary', busy: busy === 'save', onClick: save }, '保存')),
-          ))
+            h('div', { className: 'wbx-keys-foot' },
+              formError ? h(Notice, { tone: 'bad' }, formError) : null,
+              h('div', { className: 'wbx-keys-foot-row' },
+                h('span', { className: 'wbx-muted wbx-keys-foot-hint' },
+                  draft.isNew ? '保存后立即生效，无需重启网关。' : '不改密钥内容就只更新其它字段。'),
+                h(Btn, { onClick: () => setDraft(null) }, '取消'),
+                h(Btn, { variant: 'primary', busy: busy === 'save', onClick: save }, '保存')))),
+          )
       : null,
   )
 }
@@ -8209,13 +8506,2662 @@ function summarizeGatewayErrors(rows) {
   return out
 }
 
+    // ===== src/client/07e-codearts.js =====
+// ---------------------------------------------------------------------------
+// CodeArts account-pool console.
+//
+// The built-in CodeArts service owns the adapter and account lifecycle.
+// Reading the status snapshot is the only automatic request. Login,
+// renewal, claims, model discovery, tests and preference changes are explicit
+// user actions.
+// ---------------------------------------------------------------------------
+
+const CODEARTS_API = '/api/workbuddy-hub/codearts'
+const CODEARTS_UPDATE_TYPES = [
+  { value: 'none', label: '不检查' },
+  { value: 'github', label: 'GitHub 仓库' },
+  { value: 'manifest', label: 'JSON 清单 URL' },
+  { value: 'npm', label: 'npm 包' },
+  { value: 'file', label: '本地 JSON 清单' },
+]
+
+function codeartsName(account) {
+  const row = obj(account)
+  return str(row.label) || str(row.userName) || str(row.key).slice(0, 10) || '账号'
+}
+
+function codeartsFormatDate(value) {
+  const raw = str(value)
+  if (!raw) return '—'
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw
+  const numeric = /^\d{10,13}$/.test(raw) ? Number(raw) * (raw.length === 10 ? 1000 : 1) : NaN
+  const date = new Date(Number.isFinite(numeric) ? numeric : raw)
+  if (Number.isNaN(date.getTime())) return raw
+  try {
+    return date.toLocaleString('zh-CN', {
+      year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', hour12: false,
+    })
+  } catch {
+    return raw
+  }
+}
+
+function codeartsDuration(milliseconds) {
+  if (milliseconds === null || milliseconds === undefined) return '未提供'
+  const value = Number(milliseconds)
+  if (!Number.isFinite(value)) return '未提供'
+  if (value <= 0) return '已到期'
+  const minutes = Math.ceil(value / 60000)
+  if (minutes < 60) return minutes + ' 分钟'
+  const hours = Math.ceil(minutes / 60)
+  if (hours < 48) return hours + ' 小时'
+  return Math.ceil(hours / 24) + ' 天'
+}
+
+function codeartsLifecycleTone(value) {
+  const tone = str(value)
+  if (tone === 'ok' || tone === 'success') return 'ok'
+  if (tone === 'warn') return 'warn'
+  if (tone === 'danger' || tone === 'bad') return 'bad'
+  if (tone === 'info') return 'accent'
+  return 'idle'
+}
+
+function codeartsDeadline(label, value, hint) {
+  return h('div', { className: 'wbx-kv', key: label },
+    h('span', { className: 'wbx-kv-k' }, label),
+    h('span', { className: 'wbx-kv-v', title: hint || undefined }, value || '—'))
+}
+
+async function codeartsRequest(path, { method = 'GET', body } = {}) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), method === 'GET' ? 45000 : 180000)
+  try {
+    const response = await fetch(CODEARTS_API + path, {
+      method, credentials: 'same-origin', redirect: 'error', cache: 'no-store', signal: controller.signal,
+      headers: body === undefined ? { Accept: 'application/json' } : { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    // The legacy PATCH reply can contain a full account. We only need the
+    // status code and will reload the public snapshot after a successful edit.
+    if (method === 'PATCH' && response.ok) {
+      await response.body?.cancel()
+      return { ok: true }
+    }
+    const data = await response.json()
+    // A batch can include both successful and failed accounts. Show each outcome.
+    const batch = path === '/accounts/action' && Array.isArray(data?.results)
+    if (!response.ok || !isObj(data) || (data.ok === false && !batch)) {
+      if (path === '/token') throw new Error('导入失败，请核对临时凭证和到期时间。')
+      const reason = typeof data?.error === 'string' ? data.error : data?.message
+      throw new Error(reason || '请求失败（HTTP ' + response.status + '）')
+    }
+    return data
+  } catch (error) {
+    if (controller.signal.aborted) throw new Error('CodeArts 响应超时，请刷新后检查结果。')
+    if (error instanceof SyntaxError || error instanceof TypeError) throw new Error('汇流中枢的 CodeArts 服务暂时不可达。')
+    throw error
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+function codeartsBalances(accounts) {
+  return arr(accounts).map(row => row?.credits?.credits?.total?.remain)
+    .filter(value => value != null && value !== '' && Number.isFinite(Number(value))).map(Number)
+}
+
+// Both composer slots share one poll while a conversation uses CodeArts.
+function registerCodeArtsComposer(ctx) {
+  const readers = new Set()
+  let timer = null
+  let reading = false
+  const style = {
+    color: 'var(--dsw-alias-label-tertiary, currentColor)', fontSize: '12px',
+    fontVariantNumeric: 'tabular-nums', padding: '1px 8px', whiteSpace: 'nowrap',
+    overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0,
+  }
+
+  async function refresh() {
+    if (reading || document.visibilityState === 'hidden') return
+    reading = true
+    let view = null
+    try {
+      const data = await codeartsRequest('/status')
+      if (data.provider?.id === 'codeart' && data.features?.dock !== false) {
+        const balances = codeartsBalances(data.accounts)
+        view = {
+          count: balances.length,
+          total: balances.reduce((sum, amount) => sum + amount, 0),
+          models: arr(data.models),
+        }
+      }
+    } catch { /* The host may still be handing over the provider. */ }
+    finally { reading = false }
+    for (const reader of readers) reader(view)
+  }
+
+  function useReading(active) {
+    const [view, setView] = useState(null)
+    useEffect(() => {
+      if (!active) {
+        setView(null)
+        return
+      }
+      readers.add(setView)
+      if (timer === null) {
+        timer = setInterval(refresh, 30000)
+        document.addEventListener('visibilitychange', refresh)
+      }
+      void refresh()
+      return () => {
+        readers.delete(setView)
+        if (readers.size === 0) {
+          clearInterval(timer)
+          timer = null
+          document.removeEventListener('visibilitychange', refresh)
+        }
+      }
+    }, [active])
+    return active ? view : null
+  }
+
+  function composerEntry(credits) {
+    return function CodeArtsReading({ useProjection }) {
+      let selection
+      try {
+        const models = useProjection?.('modelSelection')
+        selection = models?.next ?? models?.lastUsed
+      } catch { /* Projection is optional on older hosts. */ }
+      const view = useReading(selection?.provider === 'codeart')
+      if (!view) return null
+      if (credits) {
+        if (!view.count) return null
+        return h('span', { style, title: 'CodeArts · 已读取 ' + view.count + ' 个账号的积分' }, '积分 ' + fmtCredits(view.total))
+      }
+      const id = str(selection.model)
+      if (!id) return null
+      const row = view.models.find(item => str(item?.id).toLowerCase() === id.toLowerCase())
+      const label = [str(row?.name) || id, str(row?.credits)].filter(Boolean).join(' · ')
+      return h('span', { style, title: 'CodeArts · ' + label }, label)
+    }
+  }
+
+  for (const [name, id, credits] of [
+    ['conversation.input.left', 'workbuddy-codearts-credits', true],
+    ['conversation.composer.dock', 'workbuddy-codearts-model', false],
+  ]) {
+    ctx.slots.inject(name, () => ctx.slots.register({ name, id, order: 20 }, composerEntry(credits)))
+  }
+}
+
+function CodeArtsModule(props) {
+  const p = props || {}
+  const tab = str(p.tab) || 'overview'
+  const onOpenTab = typeof p.onOpenTab === 'function' ? p.onOpenTab : () => {}
+  const [snapshot, setSnapshot] = React.useState(null)
+  const [loading, setLoading] = React.useState(true)
+  const [loadError, setLoadError] = React.useState('')
+  const [notice, setNotice] = React.useState(null)
+  const [busy, setBusy] = React.useState('')
+  const [login, setLogin] = React.useState({ phase: 'idle', message: '', url: '', switchUrl: '', mode: 'current', targetKey: '', mismatch: false })
+  const [doctor, setDoctor] = React.useState(null)
+  const [diagnosticError, setDiagnosticError] = React.useState('')
+  const mounted = React.useRef(true)
+  const loadGeneration = useRef(0)
+  const reading = useRef(false)
+  const loginClock = React.useRef({ generation: 0, timer: null, deadline: null })
+
+  const load = React.useCallback(async function (forceCredits) {
+    if (!mounted.current) return
+    const generation = ++loadGeneration.current
+    const current = () => mounted.current && generation === loadGeneration.current
+    reading.current = true
+    setLoading(true)
+    try {
+      const data = await codeartsRequest('/status' + (forceCredits ? '?credits=force' : ''))
+      if (!current()) return data
+      setSnapshot(data)
+      setLoadError('')
+      return data
+    } catch (error) {
+      if (current()) setLoadError(errText(error))
+      return null
+    } finally {
+      if (current()) {
+        reading.current = false
+        setLoading(false)
+      }
+    }
+  }, [])
+
+  React.useEffect(() => {
+    mounted.current = true
+    void load(false)
+    const poll = () => {
+      if (reading.current) return
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') void load(false)
+    }
+    const timer = setInterval(poll, 20000)
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', poll)
+    return () => {
+      mounted.current = false
+      clearInterval(timer)
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', poll)
+      if (loginClock.current.timer) clearTimeout(loginClock.current.timer)
+      if (loginClock.current.deadline) clearTimeout(loginClock.current.deadline)
+      loginClock.current.generation += 1
+    }
+  }, [load])
+
+  function tell(tone, text) {
+    setNotice(text ? { tone: tone || 'info', text } : null)
+  }
+
+  function stopLoginTimers() {
+    if (loginClock.current.timer) clearTimeout(loginClock.current.timer)
+    if (loginClock.current.deadline) clearTimeout(loginClock.current.deadline)
+    loginClock.current.timer = null
+    loginClock.current.deadline = null
+  }
+
+  function cancelLogin() {
+    loginClock.current.generation += 1
+    stopLoginTimers()
+    setLogin({ phase: 'idle', message: '', url: '', switchUrl: '', mode: 'current', targetKey: '', mismatch: false })
+    tell('info', '已停止本页的登录状态轮询。尚未完成的授权可在浏览器中关闭。')
+  }
+
+  function refreshLogin() {
+    const state = str(login.state)
+    if (!state) return
+    if (loginClock.current.timer) clearTimeout(loginClock.current.timer)
+    void pollLogin(state, loginClock.current.generation)
+  }
+
+  async function pollLogin(state, generation) {
+    if (generation !== loginClock.current.generation || !mounted.current) return
+    if (loginClock.current.polling === generation) return
+    loginClock.current.polling = generation
+    try {
+      const data = await codeartsRequest('/login/status?state=' + encodeURIComponent(state))
+      if (generation !== loginClock.current.generation || !mounted.current) return
+      const phase = str(data.status) || 'pending'
+      if (phase === 'pending') {
+        const mismatch = data.mismatch === true
+        const switchUrl = safeHubLink(data.switchUrl)
+        setLogin(previous => Object.assign({}, previous, {
+          phase: 'pending',
+          message: str(data.message) || (mismatch ? '当前浏览器登录的账号与目标账号不匹配。' : '等待浏览器完成授权。'),
+          mismatch,
+          switchUrl,
+          url: switchUrl || previous.url,
+        }))
+        loginClock.current.timer = setTimeout(() => { void pollLogin(state, generation) }, 1500)
+        return
+      }
+      stopLoginTimers()
+      const outcome = {
+        phase: ['done', 'expired'].includes(phase) ? phase : 'failed',
+        message: str(data.message) || (phase === 'done' ? '授权完成。' : phase === 'expired' ? '授权已过期，请重新开始。' : '授权失败。'),
+        url: safeHubLink(data.authorizeUrl) || '',
+        switchUrl: safeHubLink(data.switchUrl) || '',
+        mode: str(data.mode) || login.mode,
+        targetKey: str(data.targetKey) || login.targetKey,
+        mismatch: data.mismatch === true,
+      }
+      setLogin(outcome)
+      if (phase === 'done') {
+        tell(data.mismatch === true ? 'warn' : 'ok', outcome.message)
+        await load(true)
+      }
+    } catch (error) {
+      if (generation !== loginClock.current.generation || !mounted.current) return
+      setLogin(previous => ({ ...previous, message: '正在重试授权状态查询…' }))
+      loginClock.current.timer = setTimeout(() => { void pollLogin(state, generation) }, 3000)
+    } finally {
+      if (loginClock.current.polling === generation) loginClock.current.polling = null
+    }
+  }
+
+  async function startLogin(mode, targetKey) {
+    const selectedMode = mode === 'add' ? 'add' : mode === 'relogin' ? 'relogin' : 'current'
+    const target = str(targetKey)
+    loginClock.current.generation += 1
+    const generation = loginClock.current.generation
+    stopLoginTimers()
+    setLogin({ phase: 'opening', message: selectedMode === 'add' ? '正在准备另一个华为云账号的授权…' : selectedMode === 'relogin' ? '正在准备目标账号的重新登录…' : '正在准备华为云授权…', url: '', switchUrl: '', mode: selectedMode, targetKey: target, mismatch: false })
+    try {
+      const body = { mode: selectedMode }
+      if (target) body.key = target
+      const data = await codeartsRequest('/login', { method: 'POST', body })
+      if (generation !== loginClock.current.generation || !mounted.current) return
+      const authorizeUrl = safeHubLink(data.authorizeUrl) || safeHubLink(data.url)
+      const openUrl = selectedMode === 'add' && data.switchAccount !== true && authorizeUrl
+        ? 'https://auth.huaweicloud.com/authui/logout?service=' + encodeURIComponent(authorizeUrl)
+        : safeHubLink(data.url) || authorizeUrl
+      const state = str(data.state)
+      if (!openUrl) throw new Error('无法获取华为云授权链接。')
+      try { window.open(openUrl, '_blank', 'noopener,noreferrer') } catch { /* manual link below */ }
+      setLogin({
+        phase: 'pending', message: selectedMode === 'add' ? '请在新开的授权页使用另一个华为云账号登录。' : selectedMode === 'relogin' ? '请在授权页登录目标账号。' : '请在浏览器中完成华为云授权。',
+        url: openUrl, authorizeUrl, switchUrl: '', mode: selectedMode, targetKey: str(data.targetKey) || target,
+        mismatch: false, state,
+      })
+      if (state) {
+        loginClock.current.timer = setTimeout(() => { void pollLogin(state, generation) }, 1500)
+        loginClock.current.deadline = setTimeout(() => {
+          if (generation !== loginClock.current.generation || !mounted.current) return
+          loginClock.current.generation += 1
+          stopLoginTimers()
+          setLogin(previous => Object.assign({}, previous, { phase: 'expired', message: '授权等待超过 10 分钟，请重新发起登录。' }))
+        }, 10 * 60 * 1000)
+      } else {
+        setLogin(previous => Object.assign({}, previous, { message: '授权链接已打开。当前 Host 未提供轮询状态，请完成授权后刷新页面。' }))
+      }
+    } catch (error) {
+      if (generation !== loginClock.current.generation || !mounted.current) return
+      setLogin({ phase: 'failed', message: errText(error), url: '', switchUrl: '', mode: selectedMode, targetKey: target, mismatch: false })
+    }
+  }
+
+  async function perform(label, path, options, refreshCredits) {
+    setBusy(label)
+    setNotice(null)
+    try {
+      const data = await codeartsRequest(path, options)
+      if (refreshCredits !== false) await load(refreshCredits === true)
+      return data
+    } catch (error) {
+      tell('bad', label + '失败：' + errText(error))
+      return null
+    } finally {
+      setBusy('')
+    }
+  }
+
+  async function accountAction(action, key, enabled) {
+    if (!key && action !== 'claim') return
+    const keys = key ? [key] : undefined
+    const body = { action }
+    if (keys) body.keys = keys
+    if (action === 'set-auto-renew') body.enabled = enabled === true
+    const label = action === 'renew' ? '续期' : action === 'test' ? '测试账号' : action === 'claim' ? '签到'
+      : action === 'set-auto-renew' ? '设置自动续期' : action === 'enable' ? '启用账号'
+        : action === 'disable' ? '停用账号' : action
+    const data = await perform(label, '/accounts/action', { method: 'POST', body }, true)
+    if (data) {
+      const results = arr(data.results)
+      const failed = results.filter(row => row && row.ok === false)
+      const firstError = str(failed[0]?.error || failed[0]?.message)
+      if (action === 'claim' && !failed.length) {
+        const claimed = results.filter(item => item.state === 'claimed').length
+        tell('ok', '本次签到 ' + claimed + ' 个，获得 ' + fmtCredits(data.amount) + ' 积分。')
+        return data
+      }
+      const done = results.length - failed.length
+      const message = action === 'set-auto-renew'
+        ? (enabled === true ? '已开启所选账号的自动续期。' : '已关闭所选账号的自动续期。')
+        : failed.length > 0
+        ? label + '完成 ' + done + ' 个，失败 ' + failed.length + ' 个' + (firstError ? '：' + firstError : '')
+        : label + '完成' + (results.length ? '，共 ' + results.length + ' 个账号' : '')
+      tell(failed.length > 0 ? 'warn' : 'ok', message)
+    }
+    return data
+  }
+
+  async function toggleModel(modelId, enable) {
+    const active = codeartsEnabledModels(snapshot)
+    const next = enable
+      ? (active.includes(modelId) ? active : active.concat([modelId]))
+      : active.filter(id => id !== modelId)
+    if (next.length === 0) {
+      tell('info', '模型推荐至少保留一个。空列表在 CodeArts 中代表全部模型。')
+      return
+    }
+    await saveSelection(next)
+  }
+
+  async function saveSelection(enabledModels) {
+    const data = await perform('保存模型推荐', '/enabled-models', { method: 'POST', body: { enabledModels } }, false)
+    if (data) {
+      loadGeneration.current += 1
+      reading.current = false
+      setLoading(false)
+      setSnapshot(previous => ({ ...previous, enabledModels: arr(data.enabledModels) }))
+      tell('ok', enabledModels.length ? '模型推荐已更新' : '已恢复推荐全部模型，包含今后新增的模型。')
+    }
+  }
+
+  async function refreshModels() {
+    const data = await perform('重新发现模型', '/refresh-models', { method: 'POST', body: {} }, false)
+    if (data) {
+      if (data.refreshed === false) tell('warn', '暂时无法获取新目录，继续使用现有的 ' + num(data.count) + ' 个模型。')
+      else tell('ok', '模型目录已更新，共发现 ' + num(data.count) + ' 个模型。')
+      await load(false)
+    }
+  }
+
+  async function testModel(modelId) {
+    const data = await perform('模型探活', '/test-model', { method: 'POST', body: { model: modelId } }, false)
+    if (data) tell('ok', '模型探活完成：' + (str(data.text) || '上游已响应'))
+    return data
+  }
+
+  async function keeperAction(action) {
+    const data = await perform(action === 'start' ? '启动保活' : '停止保活', '/keeper', { method: 'POST', body: { action } }, false)
+    if (data) {
+      tell(data.ok === true ? 'ok' : 'warn', data.error || (action === 'start' ? '保活启动请求已发送' : '保活已停止'))
+      await load(false)
+    }
+  }
+
+  async function automationRun(id) {
+    const data = await perform('执行自动化任务', '/automation/run', { method: 'POST', body: { id } }, false)
+    if (data) {
+      tell(data.ok === false ? 'warn' : 'ok', str(data.message) || '任务已执行')
+      await load(false)
+    }
+  }
+
+  async function automationToggle(id, enabled) {
+    const data = await perform('保存自动化设置', '/automation/toggle', { method: 'POST', body: { id, enabled } }, false)
+    if (data) {
+      tell('ok', enabled ? '已开启任务' : '已关闭任务')
+      await load(false)
+    }
+  }
+
+  async function saveUpdatePreferences(background, source) {
+    const data = await perform('保存更新检查设置', '/update/preferences', {
+      method: 'POST', body: { background, source },
+    }, false)
+    if (data) await load(false)
+    return data
+  }
+
+  async function runUpdateCheck() {
+    const data = await perform('检查更新', '/update/check', { method: 'POST', body: {} }, false)
+    if (data) await load(false)
+    return data
+  }
+
+  async function runDoctor() {
+    setBusy('doctor')
+    setDiagnosticError('')
+    try {
+      const data = await codeartsRequest('/doctor')
+      setDoctor(data)
+      return data
+    } catch (error) {
+      setDiagnosticError(errText(error))
+      return null
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const pageProps = {
+    snapshot,
+    loading,
+    busy,
+    notice,
+    tell,
+    load,
+    onOpenTab,
+    login,
+    startLogin,
+    cancelLogin,
+    refreshLogin,
+    accountAction,
+    toggleModel,
+    keeperAction,
+    automationRun,
+    automationToggle,
+    saveUpdatePreferences,
+    runUpdateCheck,
+    loadCatalog: refreshModels,
+    saveSelection,
+    testModel,
+    runDoctor,
+    doctor,
+    diagnosticError,
+  }
+
+  let page
+  if (tab === 'accounts') page = h(CodeArtsAccountsPage, pageProps)
+  else if (tab === 'models') page = h(CodeArtsModelsPage, pageProps)
+  else if (tab === 'usage') page = h(CodeArtsUsagePage, pageProps)
+  else if (tab === 'automation') page = h(CodeArtsAutomationPage, pageProps)
+  else if (tab === 'update') page = h(CodeArtsUpdatePage, pageProps)
+  else if (tab === 'diagnostics') page = h(CodeArtsDiagnosticsPage, pageProps)
+  else if (tab === 'about') page = h(CodeArtsAboutPage, pageProps)
+  else page = h(CodeArtsOverviewPage, pageProps)
+
+  return h('div', { className: 'wbx-stack' },
+    notice ? h(Notice, { tone: notice.tone, onClose: () => setNotice(null) }, notice.text) : null,
+    loadError ? h(Notice, { tone: 'bad' },
+      '读取 CodeArts 状态失败：' + loadError,
+      h(Btn, { mini: true, onClick: () => load(false) }, '重试')) : null,
+    !snapshot && loading ? h(Skeleton, { rows: 4 }) : null,
+    !snapshot && !loading && !loadError ? h(Empty, null, 'CodeArts 状态暂不可用。') : null,
+    snapshot ? page : null)
+}
+
+function CodeArtsLoginPanel(props) {
+  const p = props || {}
+  const login = obj(p.login)
+  const phase = str(login.phase) || 'idle'
+  const pending = phase === 'pending' || phase === 'opening'
+  const link = str(login.switchUrl) || str(login.url)
+  async function copyLink() {
+    try {
+      await navigator.clipboard.writeText(login.authorizeUrl || link)
+      p.tell('ok', '授权链接已复制，可在独立浏览器窗口中打开。')
+    } catch {
+      p.tell('warn', '请右键复制授权链接。')
+    }
+  }
+  return h(Card, {
+    title: '华为云登录',
+    side: h('div', { className: 'wbx-row' },
+      h(Btn, { mini: true, variant: 'primary', disabled: pending, onClick: () => p.startLogin('current', '') }, '登录当前账号'),
+      h(Btn, { mini: true, disabled: pending, onClick: () => p.startLogin('add', '') }, '添加另一个账号')),
+  },
+    phase !== 'idle' ? h(Notice, { tone: login.mismatch ? 'warn' : phase === 'failed' || phase === 'expired' ? 'bad' : phase === 'done' ? 'ok' : 'info' },
+      login.message || '授权状态等待中。') : null,
+    login.mismatch ? h(Notice, { tone: 'warn' },
+      '浏览器当前账号与目标账号不一致，目标账号没有被覆盖。请通过下方退出后切换的授权入口使用正确账号。') : null,
+    pending && !login.switchUrl && link ? h('p', { className: 'wbx-row' },
+      h('a', { className: 'wbx-update-link', href: link, target: '_blank', rel: 'noopener noreferrer' }, '打开授权页')) : null,
+    pending && login.switchUrl ? h('div', { className: 'wbx-row' },
+      h('a', { className: 'wbx-update-link', href: login.switchUrl, target: '_blank', rel: 'noopener noreferrer' }, '改用目标账号登录'),
+      h('span', { className: 'wbx-muted' }, '这会先退出当前华为云会话，再回到同一授权流程。')) : null,
+    pending ? h('div', { className: 'wbx-row' },
+      link && !login.mismatch ? h(Btn, { mini: true, onClick: copyLink }, '复制链接') : null,
+      login.state ? h(Btn, { mini: true, onClick: p.refreshLogin }, '检查授权状态') : null,
+      h(Btn, { mini: true, variant: 'quiet', onClick: p.cancelLogin }, '停止轮询')) : null,
+    phase === 'failed' || phase === 'expired' ? h('div', { className: 'wbx-row' },
+      h(Btn, { mini: true, onClick: () => p.startLogin(login.mode || 'current', login.targetKey || '') }, '重新发起')) : null,
+    h(CodeArtsTokenForm, { load: p.load, tell: p.tell }),
+  )
+}
+
+function CodeArtsTokenForm(props) {
+  const p = props || {}
+  const [open, setOpen] = React.useState(false)
+  const [token, setToken] = React.useState('')
+  const [accessKeyId, setAccessKeyId] = React.useState('')
+  const [secretAccessKey, setSecretAccessKey] = React.useState('')
+  const [expiration, setExpiration] = React.useState('')
+  const [busy, setBusy] = React.useState(false)
+  const [error, setError] = React.useState('')
+
+  async function submit() {
+    setBusy(true)
+    setError('')
+    try {
+      await codeartsRequest('/token', { method: 'POST', body: {
+        token, accessKeyId, secretAccessKey, expiration,
+      } })
+      setToken('')
+      setAccessKeyId('')
+      setSecretAccessKey('')
+      setExpiration('')
+      setOpen(false)
+      p.tell('ok', '令牌已导入，账号信息已刷新。')
+      await p.load(true)
+    } catch (requestError) {
+      setError(errText(requestError))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return h('div', { className: 'wbx-stack' },
+    h('div', { className: 'wbx-row' },
+      h(Btn, { mini: true, variant: 'quiet', selected: open, disabled: busy, onClick: () => {
+        setToken('')
+        setAccessKeyId('')
+        setSecretAccessKey('')
+        setExpiration('')
+        setError('')
+        setOpen(!open)
+      } }, open ? '收起令牌导入' : '使用临时令牌导入')),
+    open ? h('div', { className: 'wbx-grid' },
+      h(Field, { label: '安全令牌', type: 'password', value: token, onChange: setToken, hint: '令牌只在提交时发送给本机 DSH Host。' }),
+      h(Field, { label: '临时 accessKeyId', type: 'password', value: accessKeyId, onChange: setAccessKeyId }),
+      h(Field, { label: '临时 secretAccessKey', type: 'password', value: secretAccessKey, onChange: setSecretAccessKey }),
+      h(Field, { label: '凭证到期时间（可选）', value: expiration, onChange: setExpiration, placeholder: 'ISO 日期时间' }),
+      error ? h(Notice, { tone: 'bad' }, error) : null,
+      h('div', { className: 'wbx-row' },
+        h(Btn, { mini: true, variant: 'primary', busy, disabled: !token || !accessKeyId || !secretAccessKey, onClick: submit }, '导入并验证'),
+        h('span', { className: 'wbx-muted' }, '令牌导入不包含 refresh token，过期后需要重新登录。')))
+      : null)
+}
+
+function CodeArtsOverviewPage(props) {
+  const p = props || {}
+  const status = obj(p.snapshot)
+  const summary = obj(status.summary)
+  const keeper = obj(status.keeper)
+  const usage = obj(status.usage)
+  const update = obj(status.update)
+  const accounts = arr(status.accounts)
+  const hourly = arr(usage.hourly)
+  const totals = hourly.map(row => num(obj(row).inputTokens) + num(obj(row).outputTokens))
+  const hours = hourly.map(row => str(obj(row).hour))
+  const accountPreview = accounts.slice(0, 5)
+  const balances = codeartsBalances(accounts)
+  const actions = [
+    ['accounts', '账号'], ['models', '模型目录'], ['usage', '用量'], ['automation', '自动化'],
+  ]
+  return h('div', { className: 'wbx-stack' },
+    h('div', { className: 'wbx-stats' },
+      h(Stat, { label: '账号', value: num(summary.accounts), sub: '启用 ' + num(summary.enabled) + ' 个' }),
+      h(Stat, { label: '积分余额', value: balances.length ? fmtCredits(balances.reduce((sum, value) => sum + value, 0)) : '—', sub: '已读取 ' + balances.length + ' 个账号' }),
+      h(Stat, { label: '有效', value: num(summary.active), tone: 'ok', sub: '凭证处于有效状态' }),
+      h(Stat, { label: '需要登录', value: num(summary.needsLogin), tone: num(summary.needsLogin) ? 'bad' : 'ok', sub: '凭证或续期链失效' }),
+      h(Stat, { label: '可用槽位', value: num(summary.freeSlots) + ' / ' + num(summary.totalSlots), sub: '仅统计启用账号' }),
+      h(Stat, { label: '今日请求', value: num(obj(usage.today).requests), sub: '本机 CodeArts 请求' }),
+      h(Stat, { label: '今日 Token', value: fmtCompact(num(obj(usage.today).inputTokens) + num(obj(usage.today).outputTokens)) }),
+    ),
+    h(Card, {
+      title: '账号池状态',
+      side: h('div', { className: 'wbx-row' },
+        h(Btn, { mini: true, busy: p.loading, onClick: () => p.load(true) }, '刷新积分'),
+        h(Pill, { tone: keeper.alive ? 'ok' : keeper.enabled ? 'warn' : 'idle' }, keeper.alive ? '保活运行中' : keeper.enabled ? '保活未运行' : '保活已关闭'),
+        h(Btn, { mini: true, onClick: () => p.onOpenTab('accounts') }, '管理账号')),
+    },
+      accounts.length === 0 ? h(Empty, null, '还没有 CodeArts 账号。打开账号页开始登录。')
+        : h('div', { className: 'wbx-stack' }, accountPreview.map(account => {
+            const row = obj(account)
+            const lifecycle = obj(row.lifecycle)
+            const credential = obj(lifecycle.credential)
+            const chain = obj(lifecycle.refreshChain)
+            const term = obj(lifecycle.term)
+            return h('div', { className: 'wbx-account-summary', key: str(row.key) },
+              h('div', { className: 'wbx-row' },
+                h('strong', null, codeartsName(row)),
+                h(Pill, { tone: codeartsLifecycleTone(lifecycle.tone) }, lifecycle.stateLabel || '状态未知'),
+                h('span', { className: 'wbx-row-end' }),
+                h(Chip, null, row.enabled === false ? '已停用' : '启用')),
+              h('div', { className: 'wbx-deadlines' },
+                codeartsDeadline('访问凭证', credential.expired ? '已过期' : codeartsDuration(credential.msLeft), codeartsFormatDate(credential.expiresAt)),
+                codeartsDeadline('续期链（估算）', chain.msLeft === null ? '未签发' : codeartsDuration(chain.msLeft), codeartsFormatDate(chain.expiresAt)),
+                codeartsDeadline('权益期限', term.endsAt ? codeartsFormatDate(term.endsAt) : '未提供', term.planName || '上游暂未报告套餐期限')))
+          })),
+      accounts.length > accountPreview.length ? h('p', { className: 'wbx-muted' }, '另有 ' + (accounts.length - accountPreview.length) + ' 个账号。') : null),
+    h(Card, { title: '今日 Token 分布', sub: '按本地小时统计的输入与输出 token 合计' },
+      h(BarChart, { values: totals, labels: hours, height: 130, ariaLabel: 'CodeArts 今日每小时 token' })),
+    h(Card, { title: '运行状态' },
+      h('div', { className: 'wbx-grid' },
+        h(KV, { k: '模型目录', v: (str(obj(status.catalog).source) || '未知') + ' · ' + codeartsFormatDate(obj(status.catalog).updatedAt) }),
+        h(KV, { k: '最后签到', v: codeartsFormatDate(obj(status.claim).at) }),
+        h(KV, { k: '更新检查', v: update.source && obj(update.source).configured ? (update.updateAvailable ? '发现 ' + str(update.latestVersion) : '暂无更新') : '未配置更新源' }),
+        h(KV, { k: '最近续期', v: codeartsFormatDate(obj(keeper.lastPass).at) })),
+      h('div', { className: 'wbx-row' }, actions.map(item => h(Btn, { key: item[0], mini: true, onClick: () => p.onOpenTab(item[0]) }, '打开' + item[1])))),
+  )
+}
+
+function CodeArtsAccountsPage(props) {
+  const p = props || {}
+  const status = obj(p.snapshot)
+  const accounts = arr(status.accounts)
+  const [search, setSearch] = React.useState('')
+  const [group, setGroup] = useState('')
+  const [state, setState] = useState('')
+  const groups = [...new Set(accounts.map(row => row.group).filter(Boolean))]
+  const states = new Map(accounts.filter(row => row.lifecycle?.state).map(row => [row.lifecycle.state, row.lifecycle.stateLabel]))
+  const query = search.trim().toLowerCase()
+  const visible = accounts.filter(account => {
+    const row = obj(account)
+    if (group && row.group !== group) return false
+    if (state && row.lifecycle?.state !== state) return false
+    return !query || [row.label, row.userName, row.userId, row.group, row.note, row.key].some(value => str(value).toLowerCase().includes(query))
+  })
+  return h('div', { className: 'wbx-stack' },
+    h(CodeArtsLoginPanel, {
+      login: p.login, startLogin: p.startLogin, cancelLogin: p.cancelLogin, refreshLogin: p.refreshLogin,
+      load: p.load, tell: p.tell, busy: p.busy,
+    }),
+    h(Card, {
+      title: '账号池',
+      sub: accounts.length + ' 个账号 · 停用账号仍可单独测试、签到与续期',
+      side: h('div', { className: 'wbx-row' },
+        h(Btn, { mini: true, busy: p.busy === '签到', disabled: !!p.busy || !accounts.some(row => row.tasksEnabled !== false), onClick: () => p.accountAction('claim', '') }, '全部签到'),
+        h(Btn, { mini: true, busy: p.loading, onClick: () => p.load(true) }, '刷新积分')),
+    },
+      h('div', { className: 'wbx-row' },
+        h('input', { className: 'wbx-input wbx-search', value: search, placeholder: '搜索账号、分组或备注', 'aria-label': '搜索账号', onChange: event => setSearch(event.target.value) }),
+        h('select', { className: 'wbx-select', 'aria-label': '按状态筛选', value: state, onChange: event => setState(event.target.value) },
+          h('option', { value: '' }, '全部状态'),
+          Array.from(states, ([value, label]) => h('option', { key: value, value }, label || value))),
+        h('select', { className: 'wbx-select', 'aria-label': '按分组筛选', value: group, onChange: event => setGroup(event.target.value) },
+          h('option', { value: '' }, '全部分组'),
+          groups.map(value => h('option', { key: value, value }, value))),
+        h('span', { className: 'wbx-row-end' }),
+        h(Chip, null, '自动续期关闭 ' + num(obj(status.summary).autoRenewOff))),
+      visible.length === 0 ? h(Empty, null, accounts.length ? '没有匹配的账号。' : '登录后，账号会显示在这里。')
+        : h('div', { className: 'wbx-stack' }, visible.map(account => h(CodeArtsAccountRow, {
+            key: str(obj(account).key),
+            account,
+            keeper: status.keeper,
+            busy: p.busy || ['opening', 'pending'].includes(p.login.phase),
+            accountAction: p.accountAction,
+            startLogin: p.startLogin,
+            load: p.load,
+            tell: p.tell,
+          })))),
+  )
+}
+
+function CodeArtsAccountRow(props) {
+  const p = props || {}
+  const account = obj(p.account)
+  const key = str(account.key)
+  const lifecycle = obj(account.lifecycle)
+  const credential = obj(lifecycle.credential)
+  const chain = obj(lifecycle.refreshChain)
+  const term = obj(lifecycle.term)
+  const renewal = obj(lifecycle.renew)
+  const credits = obj(account.credits)
+  const creditSummary = obj(credits.credits)
+  const total = obj(creditSummary.total)
+  const welfare = obj(credits.welfare)
+  const [editing, setEditing] = React.useState(false)
+  const [saving, setSaving] = React.useState(false)
+  const [deleting, setDeleting] = React.useState(false)
+  const [draft, setDraft] = React.useState({})
+  const initialFields = useRef({})
+  const fields = {
+    label: str(account.label), group: str(account.group), note: str(account.note),
+    weight: String(num(account.weight) || 1), tasksEnabled: account.tasksEnabled !== false,
+    disabledModels: arr(account.disabledModels).join(', '),
+  }
+
+  function updateDraft(name, value) {
+    setDraft(previous => Object.assign({}, previous, { [name]: value }))
+  }
+
+  async function saveMeta() {
+    setSaving(true)
+    try {
+      const body = Object.fromEntries(Object.entries(draft).filter(([field, value]) => value !== initialFields.current[field]))
+      if (body.weight !== undefined) {
+        body.weight = Number(body.weight)
+        if (!Number.isInteger(body.weight) || body.weight < 1 || body.weight > 100) throw new Error('权重需填写 1 到 100 之间的整数。')
+      }
+      if (body.disabledModels !== undefined) body.disabledModels = body.disabledModels.split(/[\s,，;；]+/).filter(Boolean)
+      if (Object.keys(body).length) {
+        await codeartsRequest('/accounts?id=' + encodeURIComponent(key), { method: 'PATCH', body })
+        p.tell('ok', '账号设置已保存。')
+      }
+      setEditing(false)
+      await p.load(false)
+    } catch (error) {
+      p.tell('bad', '保存账号信息失败：' + errText(error))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function deleteAccount() {
+    if (!deleting) {
+      setDeleting(true)
+      return
+    }
+    setSaving(true)
+    try {
+      await codeartsRequest('/accounts?id=' + encodeURIComponent(key), { method: 'DELETE' })
+      p.tell('ok', '账号记录已删除。')
+      await p.load(false)
+    } catch (error) {
+      p.tell('bad', '删除账号失败：' + errText(error))
+    } finally {
+      setSaving(false)
+      setDeleting(false)
+    }
+  }
+
+  const buttonsDisabled = Boolean(p.busy) || saving
+  return h(Card, {
+    title: codeartsName(account),
+    sub: str(account.userName) + (account.userId ? ' · ' + str(account.userId) : ''),
+    side: h('div', { className: 'wbx-row' },
+      h(Pill, { tone: codeartsLifecycleTone(lifecycle.tone) }, lifecycle.stateLabel || '未知状态'),
+      h(Chip, { tone: account.enabled === false ? 'warn' : 'ok' }, account.enabled === false ? '已停用' : '参与调度')),
+  },
+    h('div', { className: 'wbx-deadlines' },
+      codeartsDeadline('访问凭证', credential.expired ? '已过期' : codeartsDuration(credential.msLeft), codeartsFormatDate(credential.expiresAt)),
+      codeartsDeadline('续期链（估算）', chain.msLeft === null ? '未签发' : codeartsDuration(chain.msLeft), codeartsFormatDate(chain.expiresAt)),
+      codeartsDeadline('权益期限', term.endsAt ? codeartsFormatDate(term.endsAt) : '上游未提供', term.planName || '套餐期限独立于访问凭证'),
+      codeartsDeadline('最近续期', renewal.lastAt ? codeartsFormatDate(renewal.lastAt) + (renewal.lastBy === 'keeper' ? ' · 保活' : '') : '尚未续期', renewal.lastError || ''),
+      codeartsDeadline('积分余额', total.remain === undefined ? '—' : fmtCredits(total.remain) + ' / ' + fmtCredits(total.total), str(creditSummary.planName)),
+      codeartsDeadline('槽位', num(obj(account.slots).free) + ' / ' + num(obj(account.slots).limit) + ' 空闲', obj(account.slots).coolingUntil ? '冷却至 ' + codeartsFormatDate(obj(account.slots).coolingUntil) : ''),
+    ),
+    renewal.attempts ? h(Notice, { tone: 'warn' }, '连续续期失败 ' + renewal.attempts + ' 次。' + (renewal.nextAt ? '下次重试 ' + codeartsFormatDate(renewal.nextAt) + '。' : '') + (renewal.lastError ? '最近错误：' + renewal.lastError : '')) : null,
+    welfare.claimedToday ? h(Chip, { tone: 'ok' }, '今日已签到') : welfare.claimable ? h(Chip, { tone: 'warn' }, '今日可签到 · ' + fmtCredits(welfare.amount) + ' 积分') : null,
+    account.note ? h('p', { className: 'wbx-muted' }, account.note) : null,
+    editing ? h('div', { className: 'wbx-grid' },
+      h(Field, { label: '显示名称', value: draft.label, onChange: value => updateDraft('label', value) }),
+      h(Field, { label: '分组', value: draft.group, onChange: value => updateDraft('group', value) }),
+      h(Field, { label: '调度权重（1–100）', value: draft.weight, onChange: value => updateDraft('weight', value), type: 'number' }),
+      h('label', { className: 'wbx-field' },
+        h('span', { className: 'wbx-field-label' }, '禁用模型 ID（逗号或空格分隔）'),
+        h('textarea', { className: 'wbx-input', rows: 2, value: draft.disabledModels, onChange: event => updateDraft('disabledModels', event.target.value) })),
+      h('label', { className: 'wbx-field' },
+        h('span', { className: 'wbx-field-label' }, '备注'),
+        h('textarea', { className: 'wbx-input', rows: 2, value: draft.note, onChange: event => updateDraft('note', event.target.value) })),
+      h(SwitchLine, { checked: draft.tasksEnabled, onChange: value => updateDraft('tasksEnabled', value) }, '参与每日签到任务'),
+      h('div', { className: 'wbx-row' },
+        h(Btn, { mini: true, variant: 'primary', busy: saving, onClick: saveMeta }, '保存账号设置'),
+        h(Btn, { mini: true, variant: 'quiet', disabled: saving, onClick: () => setEditing(false) }, '取消')))
+      : null,
+    h('div', { className: 'wbx-row' },
+      h(SwitchLine, { checked: account.autoRenew !== false, disabled: buttonsDisabled, onChange: value => p.accountAction('set-auto-renew', key, value) }, '自动续期'),
+      h(Btn, { mini: true, disabled: buttonsDisabled, onClick: () => p.accountAction(account.enabled === false ? 'enable' : 'disable', key) }, account.enabled === false ? '启用' : '停用'),
+      h(Btn, { mini: true, disabled: buttonsDisabled, onClick: () => p.accountAction('test', key) }, '测试'),
+      h(Btn, { mini: true, disabled: buttonsDisabled || lifecycle.canRenew === false, title: lifecycle.canRenew === false ? '续期链不可用，请重新登录' : '使用 refresh token 换取新凭证', onClick: () => p.accountAction('renew', key) }, '续期'),
+      h(Btn, { mini: true, disabled: buttonsDisabled, onClick: () => p.startLogin('relogin', key) }, '重新登录'),
+      h(Btn, { mini: true, disabled: buttonsDisabled || account.tasksEnabled === false, onClick: () => p.accountAction('claim', key) }, '签到'),
+      h(Btn, { mini: true, variant: deleting ? 'danger' : 'quiet', busy: saving && deleting, disabled: buttonsDisabled && !deleting, onClick: deleteAccount }, deleting ? '再次点击确认删除' : '删除'),
+      h('span', { className: 'wbx-row-end' }),
+      h(Btn, { mini: true, variant: 'quiet', disabled: buttonsDisabled, onClick: () => {
+        initialFields.current = fields
+        setDraft(fields)
+        setDeleting(false)
+        setEditing(!editing)
+      } }, editing ? '收起编辑' : '编辑账号')),
+  )
+}
+
+function codeartsEnabledModels(status) {
+  const enabled = new Set(arr(status.enabledModels).map(id => str(id).toLowerCase()))
+  return arr(status.models).map(row => str(row.id)).filter(id => id && (!enabled.size || enabled.has(id.toLowerCase())))
+}
+
+function CodeArtsModelsPage(props) {
+  const p = props || {}
+  const status = obj(p.snapshot)
+  const models = arr(status.models)
+  const selected = codeartsEnabledModels(status)
+  const [search, setSearch] = useState('')
+  const query = search.trim().toLowerCase()
+  const visible = models.filter(row => [row.name, row.id].some(value => str(value).toLowerCase().includes(query)))
+  const enabledCount = models.filter(model => selected.includes(str(obj(model).id))).length
+  return h('div', { className: 'wbx-stack' },
+    h(Card, {
+      title: '模型目录',
+      sub: str(obj(status.catalog).source) + ' · ' + models.length + ' 个模型 · 当前推荐 ' + enabledCount + ' 个',
+      side: h('div', { className: 'wbx-row' },
+        h(Btn, { mini: true, disabled: !!p.busy, busy: p.busy === '重新发现模型', onClick: p.loadCatalog }, '重新发现目录'),
+        h(Btn, { mini: true, disabled: !!p.busy || !models.length, onClick: () => p.saveSelection(models.map(row => row.id)) }, '全选当前目录'),
+        h(Btn, { mini: true, variant: 'quiet', disabled: !!p.busy, onClick: () => p.saveSelection([]) }, '恢复全部模型')),
+    },
+      arr(obj(status.catalog).errors).length > 0 ? h(Notice, { tone: 'warn' }, '目录发现有部分失败，现有目录仍可使用。') : null,
+      h('input', { type: 'search', className: 'wbx-input wbx-search', value: search, 'aria-label': '查找模型', placeholder: '搜索模型名称或 ID', onChange: event => setSearch(event.target.value) }),
+      visible.length === 0 ? h(Empty, null, '当前没有可显示的模型。')
+        : h('div', { className: 'wbx-table-wrap' },
+            h('table', { className: 'wbx-table' },
+              h('thead', null, h('tr', null,
+                h('th', null, '推荐'), h('th', null, '模型'), h('th', null, '上下文 / 输出'), h('th', null, '能力'), h('th', null, '来源'), h('th', null, '探活'))),
+              h('tbody', null, visible.map(model => {
+                const row = obj(model)
+                const id = str(row.id)
+                const enabled = selected.includes(id)
+                const strengths = arr(row.strengths).map(value => typeof value === 'string' ? value : str(obj(value).id)).filter(Boolean)
+                const source = arr(row.sources).map(value => typeof value === 'string' ? value : str(obj(value).name) || str(obj(value).id)).filter(Boolean).join(' · ')
+                return h('tr', { key: id },
+                  h('td', null, h('input', { type: 'checkbox', checked: enabled, disabled: Boolean(p.busy), 'aria-label': '推荐模型 ' + id, onChange: event => p.toggleModel(id, event.target.checked) })),
+                  h('td', null,
+                    h('strong', null, str(row.name) || id),
+                    row.desc ? h('div', { className: 'wbx-muted', style: { whiteSpace: 'normal', maxWidth: '300px' } }, row.desc) : null,
+                    h('div', { className: 'wbx-mono' }, id)),
+                  h('td', null, num(row.contextWindow).toLocaleString('zh-CN') + ' / ' + num(row.maxTokens).toLocaleString('zh-CN')),
+                  h('td', null,
+                    row.supportsImages ? h(Chip, { tone: 'accent' }, '图片') : h(Chip, null, '文本'),
+                    strengths.length ? h('div', { className: 'wbx-muted' }, '推理：' + strengths.join(' / ')) : null,
+                    row.credits ? h('div', { className: 'wbx-muted' }, '倍率：' + str(row.credits)) : null),
+                  h('td', null, source || '—'),
+                  h('td', null, h(Btn, { mini: true, disabled: Boolean(p.busy), onClick: () => p.testModel(id) }, '测试')))
+              }))))),
+    h(Card, { title: '目录状态' },
+      h('div', { className: 'wbx-grid' },
+        h(KV, { k: '来源', v: str(obj(status.catalog).source) || '未知' }),
+        h(KV, { k: '更新时间', v: codeartsFormatDate(obj(status.catalog).updatedAt) }),
+        h(KV, { k: '下次重试', v: codeartsFormatDate(obj(status.catalog).retryAt) }),
+        h(KV, { k: '目录错误', v: arr(obj(status.catalog).errors).length }))),
+  )
+}
+
+function CodeArtsUsagePage(props) {
+  const status = obj(props && props.snapshot)
+  const usage = obj(status.usage)
+  const today = obj(usage.today)
+  const total = obj(usage.total)
+  const window30 = obj(usage.window30)
+  const hourly = arr(usage.hourly)
+  const tokenBars = hourly.map(row => num(obj(row).inputTokens) + num(obj(row).outputTokens))
+  const hourLabels = hourly.map(row => str(obj(row).hour))
+  const daySeries = arr(usage.daySeries)
+  const modelRows = arr(usage.byModel)
+  const accountRows = arr(usage.byAccount)
+  const accountNames = new Map(arr(status.accounts).map(account => [account.key, codeartsName(account)]))
+  const official = safeHubLink(status.links?.officialUsage)
+  function usageTable(title, rows, labelKey) {
+    return h(Card, { title }, rows.length === 0 ? h(Empty, null, '暂无请求记录。')
+      : h('div', { className: 'wbx-table-wrap' }, h('table', { className: 'wbx-table' },
+          h('thead', null, h('tr', null, h('th', null, '名称'), h('th', null, '请求'), h('th', null, '输入'), h('th', null, '输出'), h('th', null, '缓存'))),
+          h('tbody', null, rows.map((row, index) => {
+            const item = obj(row)
+            const id = str(item[labelKey])
+            const label = labelKey === 'account' ? accountNames.get(id) || id : id
+            return h('tr', { key: id || index },
+              h('td', { title: id }, label || '—'),
+              h('td', null, fmtInt(item.requests)), h('td', null, fmtCompact(item.inputTokens)),
+              h('td', null, fmtCompact(item.outputTokens)), h('td', null, fmtCompact(item.cachedTokens)))
+          })))))
+  }
+  return h('div', { className: 'wbx-stack' },
+    h('div', { className: 'wbx-stats' },
+      h(Stat, { label: '今日请求', value: fmtInt(today.requests), tone: 'accent' }),
+      h(Stat, { label: '今日输入 token', value: fmtCompact(today.inputTokens) }),
+      h(Stat, { label: '今日输出 token', value: fmtCompact(today.outputTokens) }),
+      h(Stat, { label: '今日缓存命中率', value: today.cacheHitRate === null ? '—' : fmtPct(today.cacheHitRate) }),
+      h(Stat, { label: '累计请求', value: fmtInt(total.requests), sub: '活跃 ' + fmtInt(total.activeDays) + ' 天' }),
+      h(Stat, { label: '近 30 天 token', value: fmtCompact(num(window30.inputTokens) + num(window30.outputTokens)) }),
+    ),
+    h(Card, { title: '今日小时分布', sub: '输入和输出 token 合计' }, h(BarChart, { values: tokenBars, labels: hourLabels, height: 140, ariaLabel: 'CodeArts 今日每小时 token' })),
+    h(Card, { title: '近 7 天缓存命中率' },
+      daySeries.length === 0 ? h(Empty, null, '暂无每日数据。')
+        : h('div', { className: 'wbx-table-wrap' }, h('table', { className: 'wbx-table' },
+            h('thead', null, h('tr', null, h('th', null, '日期'), h('th', null, '请求'), h('th', null, '输入 token'), h('th', null, '缓存命中率'))),
+            h('tbody', null, daySeries.map(row => {
+              const item = obj(row)
+              return h('tr', { key: str(item.day) }, h('td', null, str(item.day)), h('td', null, fmtInt(item.requests)), h('td', null, fmtCompact(item.inputTokens)), h('td', null, item.cacheHitRate === null ? '—' : fmtPct(item.cacheHitRate)))
+            }))))),
+    h('div', { className: 'wbx-grid' }, usageTable('按模型', modelRows, 'model'), usageTable('按账号', accountRows, 'account')),
+    official ? h('a', { className: 'wbx-update-link', href: official, target: '_blank', rel: 'noopener noreferrer' }, '华为云官方用量页') : null,
+    h('p', { className: 'wbx-muted' }, '本机 CodeArts 请求记录保留 ' + fmtInt(usage.retentionDays) + ' 天。'),
+  )
+}
+
+function CodeArtsAutomationPage(props) {
+  const p = props || {}
+  const status = obj(p.snapshot)
+  const automation = obj(status.automation)
+  const jobs = arr(automation.jobs)
+  const keeper = obj(status.keeper)
+  const lastPass = obj(keeper.lastPass)
+  return h('div', { className: 'wbx-stack' },
+    h(Card, {
+      title: '凭证续期保活',
+      sub: '独立进程轮换短期凭证；停止保活不会删除账号。',
+      side: h('div', { className: 'wbx-row' },
+        h(Pill, { tone: keeper.alive ? 'ok' : keeper.enabled ? 'warn' : 'idle' }, keeper.alive ? '运行中' : keeper.enabled ? '未运行' : '已关闭'),
+        h(Btn, { mini: true, variant: keeper.enabled ? 'danger' : 'primary', busy: p.busy === (keeper.enabled ? '停止保活' : '启动保活'), onClick: () => p.keeperAction(keeper.enabled ? 'stop' : 'start') }, keeper.enabled ? '停止保活' : '启动保活')),
+    },
+      h('div', { className: 'wbx-grid' },
+        h(KV, { k: 'PID', v: keeper.pid || '—' }),
+        h(KV, { k: '最近心跳', v: codeartsFormatDate(keeper.heartbeatAt) }),
+        h(KV, { k: '最近一轮', v: codeartsFormatDate(lastPass.at) }),
+        h(KV, { k: '检查 / 续期 / 跳过', v: fmtInt(lastPass.checked) + ' / ' + fmtInt(lastPass.renewed) + ' / ' + fmtInt(lastPass.skipped) })),
+      keeper.reason ? h(Notice, { tone: 'warn' }, str(keeper.reason)) : null),
+    h(Card, { title: '定时作业', sub: jobs.length + ' 个作业 · 操作由按钮明确触发' },
+      jobs.length === 0 ? h(Empty, null, '当前 Host 未返回自动化任务。')
+        : h('div', { className: 'wbx-table-wrap' }, h('table', { className: 'wbx-table' },
+            h('thead', null, h('tr', null, h('th', null, '任务'), h('th', null, '周期'), h('th', null, '状态'), h('th', null, '上次执行'), h('th', null, '下次执行'), h('th', null, '操作'))),
+            h('tbody', null, jobs.map(job => {
+              const row = obj(job)
+              return h('tr', { key: str(row.id) },
+                h('td', null, h('strong', null, str(row.label)), h('div', { className: 'wbx-muted', style: { whiteSpace: 'normal', maxWidth: '300px' } }, str(row.description))),
+                h('td', null, str(row.schedule) || '—'),
+                h('td', null, h(Chip, { tone: row.running ? 'accent' : row.enabled ? 'ok' : 'warn' }, row.running ? '执行中' : row.enabled ? '已开启' : '已关闭')),
+                h('td', null, codeartsFormatDate(row.lastRunAt), row.lastMessage ? h('div', { className: 'wbx-muted' }, row.lastMessage) : null),
+                h('td', null, codeartsFormatDate(row.nextRunAt)),
+                h('td', null, h('div', { className: 'wbx-row' },
+                  row.toggle ? h(SwitchLine, { checked: row.enabled === true, disabled: Boolean(p.busy), onChange: value => p.automationToggle(row.id, value) }, '启用') : null,
+                  h(Btn, { mini: true, disabled: Boolean(p.busy) || row.running === true, onClick: () => p.automationRun(row.id) }, '立即执行'))))
+            }))))),
+    h(Card, { title: '最近一次签到' },
+      h('div', { className: 'wbx-grid' },
+        h(KV, { k: '时间', v: codeartsFormatDate(obj(status.claim).at) }),
+        h(KV, { k: '自动签到', v: obj(status.claim).autoClaim ? '已开启' : '已关闭' }),
+        h(KV, { k: '最近结果', v: arr(obj(status.claim).results).length + ' 条' }))),
+  )
+}
+
+function CodeArtsUpdatePage(props) {
+  const p = props || {}
+  const update = obj(obj(p.snapshot).update)
+  const source = obj(update.source)
+  const [draft, setDraft] = React.useState(null)
+  React.useEffect(() => {
+    if (draft !== null) return
+    setDraft({ type: str(source.type) || 'none', value: str(source.value), background: update.background === true })
+  }, [source.type, source.value, update.background, draft])
+  const value = draft || { type: 'none', value: '', background: false }
+  async function checkNow() {
+    const data = await p.runUpdateCheck()
+    if (data) p.tell(data.update && data.update.lastError ? 'warn' : 'ok', data.update && data.update.lastError ? '检查失败：' + data.update.lastError : '更新检查完成。')
+  }
+  async function save() {
+    const result = await p.saveUpdatePreferences(value.background, { type: value.type, value: value.value })
+    if (result) setDraft(null)
+  }
+  const url = safeHubLink(update.releaseUrl)
+  return h('div', { className: 'wbx-stack' },
+    h(Card, {
+      title: '版本检查',
+      sub: source.configured ? str(source.label) || (source.type + ' · ' + source.value) : '未配置更新源',
+      side: h(Btn, { mini: true, variant: 'primary', busy: p.busy === '检查更新', disabled: !source.configured, onClick: checkNow }, '立即检查'),
+    },
+      h('div', { className: 'wbx-grid' },
+        h(Stat, { label: '当前版本', value: str(update.currentVersion) || '—' }),
+        h(Stat, { label: '最新版本', value: str(update.latestVersion) || '—', tone: update.updateAvailable ? 'warn' : 'ok' }),
+        h(KV, { k: '上次检查', v: codeartsFormatDate(update.lastAttempt) }),
+        h(KV, { k: '上次成功', v: codeartsFormatDate(update.lastSuccess) }),
+        h(KV, { k: '下次检查', v: codeartsFormatDate(update.nextDueAt) })),
+      update.lastError ? h(Notice, { tone: 'warn' }, str(update.lastError)) : null,
+      update.updateAvailable ? h(Notice, { tone: 'info' }, '发现新版本 ' + str(update.latestVersion)) : null,
+      update.notes ? h('pre', { className: 'wbx-update-notes' }, str(update.notes)) : null,
+      url ? h('a', { className: 'wbx-update-link', href: url, target: '_blank', rel: 'noreferrer' }, '打开发布页 ↗') : null),
+    h(Card, { title: '更新源与后台策略', sub: '仅检查公开发布信息，不会自动安装或替换插件文件。' },
+      h('div', { className: 'wbx-grid' },
+        h(SelectField, { label: '来源类型', value: value.type, options: CODEARTS_UPDATE_TYPES, onChange: type => setDraft(Object.assign({}, value, { type })) }),
+        h(Field, { label: '来源地址', value: value.value, disabled: value.type === 'none', placeholder: value.type === 'github' ? 'owner/repo' : value.type === 'npm' ? 'npm 包名' : value.type === 'file' ? '本地 .json 路径' : 'https://…json', onChange: text => setDraft(Object.assign({}, value, { value: text })) })),
+      h(SwitchLine, { checked: value.background, onChange: background => setDraft(Object.assign({}, value, { background })) }, '开启每日后台检查'),
+      h('div', { className: 'wbx-row' }, h(Btn, { mini: true, variant: 'primary', busy: p.busy === '保存更新检查设置', onClick: save }, '保存设置'), h('span', { className: 'wbx-muted' }, '保存来源或后台检查开关时才会写入配置。'))),
+    h(Card, { title: '检查策略' }, h('div', { className: 'wbx-grid' },
+      h(KV, { k: '周期', v: num(obj(update.policy).intervalHours) + ' 小时' }),
+      h(KV, { k: '启动预算', v: num(obj(update.policy).startupBudget) + ' 次 / 小时' }),
+      h(KV, { k: '超时', v: num(obj(update.policy).timeoutSeconds) + ' 秒' }))),
+  )
+}
+
+function CodeArtsDiagnosticsPage(props) {
+  const p = props || {}
+  const status = obj(p.snapshot)
+  const failures = arr(status.failures)
+  const doctor = obj(p.doctor)
+  const checks = arr(doctor.checks)
+  const models = arr(status.models)
+  const [modelId, setModelId] = React.useState('')
+  const selectedModel = modelId || str(obj(models[0]).id)
+  return h('div', { className: 'wbx-stack' },
+    h(Card, {
+      title: '本机诊断',
+      sub: '诊断会主动检查本机目录与已注册 provider。',
+      side: h('div', { className: 'wbx-row' },
+        h(Btn, { mini: true, variant: 'primary', busy: p.busy === 'doctor', onClick: () => p.runDoctor() }, '运行诊断'),
+        h(Btn, { mini: true, onClick: () => p.load(false) }, '刷新状态')),
+    },
+      p.diagnosticError ? h(Notice, { tone: 'bad' }, p.diagnosticError) : null,
+      checks.length === 0 ? h(Empty, null, '点击「运行诊断」读取检查结果。')
+        : h('div', { className: 'wbx-table-wrap' }, h('table', { className: 'wbx-table' },
+            h('thead', null, h('tr', null, h('th', null, '检查项'), h('th', null, '状态'), h('th', null, '详情'))),
+            h('tbody', null, checks.map((check, index) => {
+              const row = obj(check)
+              const tone = row.status === 'ok' ? 'ok' : row.status === 'fail' ? 'bad' : 'warn'
+              return h('tr', { key: str(row.name) || index }, h('td', null, str(row.name)), h('td', null, h(Chip, { tone }, str(row.status))), h('td', null, str(row.detail)))
+            }))))),
+    h(Card, { title: '当前模型探活', sub: '仅在点击后发送最小测试请求。' },
+      h('div', { className: 'wbx-row' },
+        h('select', { className: 'wbx-select', value: selectedModel, onChange: event => setModelId(event.target.value) }, models.map(row => h('option', { key: str(obj(row).id), value: str(obj(row).id) }, str(obj(row).name) || str(obj(row).id)))),
+        h(Btn, { mini: true, disabled: !selectedModel, onClick: () => p.testModel(selectedModel) }, '测试模型'))),
+    h(Card, { title: '最近请求失败', sub: '保留最近 8 条上游失败原因' },
+      failures.length === 0 ? h(Empty, null, '本次运行还没有记录到失败请求。')
+        : h('div', { className: 'wbx-table-wrap' }, h('table', { className: 'wbx-table' },
+            h('thead', null, h('tr', null, h('th', null, '时间'), h('th', null, '模型'), h('th', null, '代码'), h('th', null, 'HTTP'), h('th', null, '原因'))),
+            h('tbody', null, failures.map((failure, index) => {
+              const row = obj(failure)
+              return h('tr', { key: index }, h('td', null, codeartsFormatDate(row.at)), h('td', null, str(row.model)), h('td', null, str(row.code)), h('td', null, row.status || '—'), h('td', null, str(row.message)))
+            }))))),
+    h(Card, { title: '保活进程状态' },
+      h('div', { className: 'wbx-grid' },
+        h(KV, { k: '状态', v: obj(status.keeper).alive ? '运行中' : obj(status.keeper).enabled ? '未运行' : '已关闭' }),
+        h(KV, { k: 'PID', v: obj(status.keeper).pid || '—' }),
+        h(KV, { k: '日志', v: str(obj(status.keeper).logPath) || '—' }),
+        h(KV, { k: '心跳', v: codeartsFormatDate(obj(status.keeper).heartbeatAt) }))),
+  )
+}
+
+function CodeArtsAboutPage(props) {
+  const status = obj(props && props.snapshot)
+  const plugin = obj(status.plugin)
+  const dirs = obj(status.dirs)
+  return h('div', { className: 'wbx-stack' },
+    h(Card, { title: 'CodeArts 账号中枢', sub: '华为云 CodeArts 账号池、模型路由与本机用量。' },
+      h('div', { className: 'wbx-grid' },
+        h(KV, { k: 'Provider ID', v: str(obj(status.provider).id) || 'codeart' }),
+        h(KV, { k: '插件 ID', v: str(plugin.id) || 'dsh-workbuddy-hub' }),
+        h(KV, { k: '版本', v: str(plugin.version) || '—' }),
+        h(KV, { k: 'API 前缀', v: CODEARTS_API }),
+        h(KV, { k: '账号文件', v: str(dirs.accounts) || '—' }),
+        h(KV, { k: '用量账本', v: str(dirs.usage) || '—' }),
+        h(KV, { k: '更新记录', v: str(dirs.updateState) || '—' }))),
+    h(Card, { title: '功能范围' },
+      h('p', { className: 'wbx-muted' }, '支持浏览器 OAuth、指定账号重新登录、多账号轮转、凭证续期、模型发现、推理档位、图片与工具调用、账号签到、用量账本、自动化任务和诊断。'),
+      h('p', { className: 'wbx-muted' }, '凭证保存在本机 DSH 主目录。访问凭证、refresh token 链和套餐权益有各自的期限。refresh token 的寿命来自上游估算，过期或撤销后需要重新登录。')),
+  )
+}
+
+    // ===== src/client/07f-catalog.js =====
+function ChannelCatalog({ channel, directory, names }) {
+  const { rpc, reload } = directory
+  const provider = channel.id
+  const [busy, setBusy] = useState('')
+  const [error, setError] = useState('')
+  const [query, setQuery] = useState('')
+  const [filter, setFilter] = useState('')
+  const [price, setPrice] = useState('')
+  const catalog = useLoader(async () => {
+    const data = await rpc('model.list', { provider })
+    if (!Array.isArray(data?.models)) throw new Error('模型目录读取失败。')
+    return data
+  }, [rpc, provider], 0)
+  const context = useLoader(async () => {
+    const data = await rpc('model.getMaxContext', { provider })
+    if (typeof data?.on !== 'boolean') throw new Error('暂时无法读取上下文设置。')
+    return data
+  }, [rpc, provider], 0, provider === 'trae')
+  const provenance = obj(catalog.data?.catalog)
+  const models = arr(catalog.data?.models).filter(item => item?.id)
+  const current = models.filter(row => !row.historical)
+  const free = current.filter(row => row.isFree === true)
+  const enabled = current.filter(row => !row.disabled && !row.dead)
+  const needle = query.trim().toLowerCase()
+  const visible = models.filter(row => {
+    if (filter === 'active' && (row.disabled || row.dead || row.historical)) return false
+    if (filter === 'disabled' && !row.disabled) return false
+    if (filter === 'dead' && !row.dead) return false
+    if (filter === 'history' && !row.historical) return false
+    if (price === 'free' && row.isFree !== true) return false
+    if (price === 'paid' && row.isFree !== false) return false
+    if (price === 'unknown' && typeof row.isFree === 'boolean') return false
+    return !needle || [row.name, row.id].some(value => str(value).toLowerCase().includes(needle))
+  })
+  const locked = !!busy || !!catalog.error || catalog.loading
+  const checked = provenance.refreshedAt ? fmtTime(provenance.refreshedAt, { seconds: false }) : ''
+  const source = provenance.snapshotDate ? '快照 ' + provenance.snapshotDate
+    : provenance.source === 'live' && checked ? (provenance.cached ? '缓存于 ' : '更新于 ') + checked : ''
+
+  async function change(method, params) {
+    if (busy) return
+    setBusy(method)
+    setError('')
+    try {
+      const response = await rpc(method, { provider, ...params }, 90000)
+      if (method === 'model.refresh' && !response?.refreshed) throw new Error('未获取到新目录，请稍后重试。')
+      if (method === 'model.setMaxContext') await context.reload()
+      await Promise.all([catalog.reload(), reload()])
+    } catch (err) { setError(errText(err)) } finally { setBusy('') }
+  }
+
+  function bulk(disabled) {
+    const modelIds = visible.filter(row => !row.historical && !row.dead && !!row.disabled !== disabled).map(row => row.id)
+    if (!modelIds.length) return
+    const label = disabled ? '停用' : '启用'
+    if (window.confirm('确认' + label + ' ' + channel.name + ' 中筛选出的 ' + modelIds.length + ' 个模型？')) {
+      void change('model.setDisabledMany', { disabled, modelIds })
+    }
+  }
+
+  function modelRow(row) {
+    const priceLabel = row.isFree === true ? '免费' : row.isFree === false ? '计费' : '—'
+    return h('tr', { key: row.id },
+      h('td', null, h('div', { className: 'wbx-channel-model', title: str(row.name || row.id) },
+        h('strong', null, row.name || row.id),
+        row.name && row.name !== row.id ? h('div', { className: 'wbx-mono wbx-muted' }, row.id) : null)),
+      h('td', null, h(Chip, { tone: row.isFree ? 'ok' : undefined }, priceLabel)),
+      h('td', null, h('div', { className: 'wbx-row' },
+        row.historical ? h(Chip, null, '历史模型') : null,
+        row.dead ? h(Chip, { tone: 'bad' }, '不可用') : h(Chip, { tone: row.disabled ? 'idle' : 'ok' }, row.disabled ? '已停用' : '已启用'))),
+      h('td', null, row.dead ? h(Btn, { mini: true, disabled: locked, onClick: () => change('model.clearDead', { modelId: row.id }) }, '恢复模型')
+        : row.historical ? h(Btn, { mini: true, disabled: locked, onClick: () => change('model.setDisabled', { modelId: row.id, disabled: false }) }, '移除停用记录')
+        : h(Switch, { checked: !row.disabled, disabled: locked, label: '启用 ' + row.id,
+            onChange: on => change('model.setDisabled', { modelId: row.id, disabled: !on }) })))
+  }
+
+  const selected = visible.filter(row => !row.historical && !row.dead)
+  const statuses = [['active', '可用'], ['disabled', '已停用'], ['dead', '不可用'], ['history', '历史模型']]
+  return h('div', { className: 'wbx-stack' },
+    h('div', { className: 'wbx-stats' },
+      h(Stat, { label: '当前目录', value: catalog.data ? current.length : '—' }),
+      h(Stat, { label: '可用模型', value: catalog.data ? enabled.length : '—', tone: 'ok' }),
+      h(Stat, { label: '标记免费', value: catalog.data ? free.length : '—' }),
+      h(Stat, { label: '已停用', value: catalog.data ? current.filter(row => row.disabled).length : '—' })),
+    h(Card, { title: channel.name + ' 模型目录', sub: source,
+      side: h(React.Fragment, null,
+        h(Btn, { mini: true, disabled: !!busy, busy: catalog.loading, onClick: catalog.reload }, '重新读取'),
+        catalog.data?.canRefresh ? h(Btn, { mini: true, variant: 'primary', disabled: locked,
+          busy: busy === 'model.refresh', onClick: () => change('model.refresh') }, '刷新目录') : null) },
+      error ? h(Notice, { tone: 'warn' }, error) : null,
+      catalog.error ? h(ChannelReadError, { result: catalog }) : null,
+      provider === 'trae' && context.error ? h(ChannelReadError, { result: context }) : null,
+      provider === 'trae' && context.data ? h('div', { className: 'wbx-row' },
+        h(SwitchLine, { checked: context.data.on, disabled: locked || !!context.data.overriddenByEnv || context.loading,
+          onChange: on => change('model.setMaxContext', { on }) }, '最大上下文'),
+        context.data.overriddenByEnv ? h(Chip, null, '由环境变量指定') : null,
+        arr(catalog.data?.traeAccounts).map((item, index) => h(Chip, { key: item.accountId },
+          (names.get(item.accountId) || '账号 ' + (index + 1)) + ' · ' + (item.count ?? '—') + ' 个模型' + (item.retained ? '（缓存）' : '')))) : null,
+      models.length ? h('div', { className: 'wbx-filter-bar' },
+        h('input', { type: 'search', className: 'wbx-input wbx-filter-search', 'aria-label': '搜索模型',
+          value: query, placeholder: '搜索模型名称或 ID', onChange: event => setQuery(event.target.value) }),
+        h(ChannelSelect, { label: '全部状态', choices: statuses, value: filter, onChange: setFilter }),
+        h(ChannelSelect, { label: '全部计费方式', choices: [['free', '免费'], ['paid', '计费'], ['unknown', '未标明']], value: price, onChange: setPrice }),
+        h('span', { className: 'wbx-muted' }, visible.length + ' / ' + models.length + ' 个模型'),
+        h(Btn, { className: 'wbx-row-end', mini: true, disabled: locked || !selected.some(row => row.disabled), onClick: () => bulk(false) }, '启用筛选项'),
+        h(Btn, { mini: true, disabled: locked || !selected.some(row => !row.disabled), onClick: () => bulk(true) }, '停用筛选项')) : null,
+      catalog.loading && !catalog.data ? h(Skeleton, null) : null,
+      catalog.data && !visible.length ? h(Empty, null, models.length ? '没有匹配的模型。' : '暂无可用模型。') : null,
+      visible.length ? h('div', { className: 'wbx-table-wrap wbx-channel-compact' },
+        h('table', { className: 'wbx-table' },
+          h('thead', null, h('tr', null, ['模型', '计费标记', '状态', '启用'].map(label => h('th', { key: label }, label)))),
+          h('tbody', null, visible.map(modelRow)))) : null))
+}
+
+function channelBalanceText(balance, channel) {
+  if (channel.unit === '%') {
+    const packages = arr(balance?.packages).filter(item => Number.isFinite(item.remaining))
+    return packages.length ? packages.map(item => str(item.name) + ' ' + fmtCredits(item.remaining) + '%').join(' · ') : '—'
+  }
+  if (!Number.isFinite(balance?.total)) return '—'
+  const value = balance.total.toLocaleString('zh-CN', { maximumFractionDigits: 6 })
+  return value + ' ' + (channel.unit || '积分')
+}
+
+function ChannelBalancePackage({ item, unit, balanceOnly }) {
+  // Loomy and Raccoon put the current balance in both fields. They do not report a cap.
+  const total = balanceOnly ? null : item.total
+  const remaining = item.remaining
+  const fraction = total > 0 && Number.isFinite(remaining) ? remaining / total : null
+  const expiry = item.deductionEndTime || item.expiredTime || item.cycleEndTime
+  const expired = item.deductionEndTime > 0 && item.deductionEndTime <= Date.now()
+  return h('div', { className: 'wbx-account-summary' },
+    h('div', { className: 'wbx-row' },
+      h('span', null, item.name || '额度包'),
+      expired || item.active === false ? h(Chip, { tone: 'warn' }, expired ? '已到期' : '当前不可用') : null,
+      h('strong', { className: 'wbx-row-end' }, !Number.isFinite(remaining) ? '—'
+        : unit === '%' ? fmtCredits(remaining) + '%' : fmtCredits(remaining) + (total > 0 ? ' / ' + fmtCredits(total) : '') + ' ' + unit)),
+    fraction !== null ? h(RatioBar, { ratio: fraction, tone: fraction < 0.1 ? 'warn' : 'ok' }) : null,
+    expiry ? h('span', { className: 'wbx-muted' }, (item.deductionEndTime || item.expiredTime ? '到期 ' : '周期结束 ') + fmtTime(expiry, { seconds: false })) : null)
+}
+
+function LoomyCreditLock({ rpc }) {
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const state = useLoader(async () => {
+    const result = await rpc('credits.permanentLock', { provider: 'loomy' })
+    if (typeof result?.locked !== 'boolean') throw new Error('无法读取永久积分设置。')
+    return result
+  }, [rpc], 0)
+  async function toggle(locked) {
+    if (!window.confirm(locked ? '确认所有 Loomy 账号只使用临时积分？只剩永久积分的账号将暂停参与调用。' : '确认允许 Loomy 使用永久积分？')) return
+    setError('')
+    setSaving(true)
+    try {
+      await rpc('credits.permanentLock', { provider: 'loomy', locked })
+    } catch (err) { setError(errText(err)) } finally {
+      await state.reload()
+      setSaving(false)
+    }
+  }
+  return h(Card, { title: 'Loomy 扣费设置', sub: '锁定后，所有 Loomy 账号只使用临时积分。',
+    side: state.data ? h(SwitchLine, { checked: state.data.locked, disabled: saving || state.loading || !!state.error, onChange: toggle }, '锁定永久积分') : null },
+    state.loading && !state.data ? h(Skeleton, { rows: 1 }) : null,
+    state.error ? h(ChannelReadError, { result: state }) : null,
+    error ? h(Notice, { tone: 'warn' }, error) : null)
+}
+
+function ClineQuota({ rpc, rows }) {
+  const quota = useLoader(async () => {
+    const data = await rpc('cline.quota', { provider: 'cline' }, 90000)
+    if (!Array.isArray(data?.accounts)) throw new Error('无法读取 Cline 订阅额度。')
+    return new Map(data.accounts.map(item => [item.accountId, item]))
+  }, [rpc], 0)
+  const labels = { five_hour: '5 小时', seven_day: '每周', weekly: '每周', monthly: '每月', daily: '每日' }
+  return h(Card, { title: 'Cline 订阅额度',
+    side: h(Btn, { mini: true, busy: quota.loading, onClick: quota.reload }, '刷新订阅额度') },
+    quota.error ? h(ChannelReadError, { result: quota }) : null,
+    quota.loading && !quota.data ? h(Skeleton, null) : null,
+    quota.data ? h('div', { className: 'wbx-grid' }, rows.map(row => {
+      const account = quota.data.get(row.id)
+      return h('div', { className: 'wbx-auto-sub', key: row.id },
+        h('strong', null, row.nickname),
+        !account?.ok ? h(Notice, { tone: 'warn' }, '订阅额度暂不可用。')
+          : !arr(account.windows).length ? h('span', { className: 'wbx-muted' }, '暂无订阅窗口。')
+          : account.windows.map((item, index) => {
+            const used = item.percentUsed
+            const reset = item.resetsAt
+            return h('div', { key: index, className: 'wbx-account-summary' },
+              h('div', { className: 'wbx-row' },
+                h('span', null, labels[item.type] || item.type),
+                h('strong', { className: 'wbx-row-end' }, Number.isFinite(used) ? '已用 ' + fmtCredits(used) + '%' : '—')),
+              Number.isFinite(used) ? h(RatioBar, { ratio: used / 100, tone: used >= 90 ? 'warn' : 'ok' }) : null,
+              reset ? h('span', { className: 'wbx-muted' }, fmtTime(reset, { seconds: /^\d{10}$/.test(reset) }) + ' 重置') : null)
+          }))
+    })) : null)
+}
+
+function channelBalanceError(error) {
+  if (/凭据|授权|401|403/.test(str(error))) return '授权暂不可用，请在账号页检查登录状态。'
+  if (/429|限流/.test(str(error))) return '查询过于频繁，请稍后刷新。'
+  return '暂未获取到额度。'
+}
+
+function ChannelBalances({ channel, accounts, balances, rows, balanceMap, balanceRows, directory, onOpenTab }) {
+  const [filter, setFilter] = useState('')
+  const [details, setDetails] = useState(false)
+  const unit = channel.unit || '积分'
+  const selected = rows.some(row => row.id === filter) ? filter : ''
+  const list = rows.filter(row => !selected || row.id === selected)
+  const byId = new Map(balanceRows.map(row => [row.accountId, row]))
+  const known = list.filter(row => channelBalanceText(balanceMap.get(row.id), channel) !== '—')
+  const total = known.reduce((sum, row) => sum + num(balanceMap.get(row.id)?.total), 0)
+  const balanceOnly = ['loomy', 'raccoon'].includes(channel.id)
+  const stamp = balances.data ? fmtTime(balances.data.at, { seconds: false }) : ''
+  const pending = accounts.loading && !accounts.data || balances.loading && rows.length > 0
+  const ready = !!balances.data && !!rows.length
+  return h('div', { className: 'wbx-stack' },
+    h('div', { className: 'wbx-overview-bar' },
+      h('strong', null, channel.name + ' 额度'),
+      stamp ? h('span', { className: 'wbx-overview-bar-stamp' }, '更新于 ' + stamp) : null,
+      h('span', { className: 'wbx-row-end' }),
+      rows.length > 1 ? h(ChannelSelect, { label: '全部账号', choices: rows.map(row => [row.id, row.nickname]), value: selected, onChange: setFilter }) : null,
+      channel.claim ? h(Btn, { mini: true, onClick: () => onOpenTab('automation') }, '查看签到') : null,
+      channel.id === 'loomy' ? h(Btn, { mini: true, selected: details, onClick: () => setDetails(!details) }, details ? '收起扣费设置' : '查看扣费设置') : null,
+      channel.id === 'cline' && rows.length ? h(Btn, { mini: true, selected: details, onClick: () => setDetails(!details) }, details ? '收起订阅额度' : '查询订阅额度') : null,
+      h(Btn, { mini: true, variant: 'primary', busy: pending, disabled: !rows.length, onClick: balances.refresh }, '刷新额度')),
+    details && channel.id === 'loomy' ? h(LoomyCreditLock, { rpc: directory.rpc }) : null,
+    details && channel.id === 'cline' && list.length ? h(ClineQuota, { rpc: directory.rpc, rows: list }) : null,
+    balances.error ? h(ChannelReadError, { result: balances }) : null,
+    pending && !ready ? h(Skeleton, null) : null,
+    accounts.data && !rows.length ? h(Empty, null, '请先在账号页登录。') : null,
+    ready ? h('div', { className: 'wbx-stats' },
+      unit !== '%' ? h(Stat, { label: '剩余' + unit, value: known.length ? total.toLocaleString('zh-CN', { maximumFractionDigits: 6 }) : '—', tone: 'ok' }) : null,
+      h(Stat, { label: '已读取账号', value: known.length + ' / ' + list.length }),
+      h(Stat, { label: '暂未取到额度', value: list.length - known.length, tone: list.length !== known.length ? 'warn' : 'idle' })) : null,
+    ready ? h('div', { className: 'wbx-grid' }, list.map(row => {
+      const balance = balanceMap.get(row.id)
+      const record = byId.get(row.id)
+      const tier = record?.extra?.accountTier
+      const value = channelBalanceText(balance, channel)
+      return h(Card, { key: row.id, title: row.nickname,
+        sub: tier?.label ? h(Chip, { title: str(tier.title) }, str(tier.label)) : null,
+        side: h(Pill, { tone: row.enabled ? 'ok' : 'idle' }, row.enabled ? '已启用' : '已停用') },
+        value === '—' ? h(Notice, { tone: 'warn' }, channelBalanceError(record?.error)) : null,
+        value !== '—' && unit !== '%' ? h('div', { className: 'wbx-realm-foot' },
+          h('span', { className: 'wbx-realm-k' }, '剩余'), h('strong', { className: 'wbx-realm-v' }, value)) : null,
+        channel.id === 'cline' ? null : arr(balance?.packages).map((item, i) => h(ChannelBalancePackage, { key: i, item, unit, balanceOnly })))
+    })) : null)
+}
+
+    // ===== src/client/07f-channels.js =====
+// Each account provider has an independent panel and a dedicated login attempt.
+const CHANNEL_ACCOUNT_PROVIDERS = [
+  { id: 'lobsterai', name: 'LobsterAI', org: '有道', claim: true },
+  { id: 'qoder', name: 'Qoder', org: '国际版', claim: true, checkin: true },
+  { id: 'qodercn', name: 'Qoder 中国版', org: '阿里云', claim: true, checkin: true },
+  { id: 'trae', name: 'TRAE', org: '字节跳动', claim: true, checkin: true },
+  { id: 'cline', name: 'Cline', unit: '美元' },
+  { id: 'loomy', name: 'Loomy', org: '科大讯飞', claim: true },
+  { id: 'raccoon', name: 'Raccoon', org: '商汤' },
+  { id: 'minimax', name: 'MiniMax Code', org: 'minimax.cn', claim: true, checkin: true },
+  { id: 'minimaxintl', name: 'MiniMax Code 国际版', org: 'minimax.io', claim: true, checkin: true },
+  { id: 'zcode', name: 'ZCode', org: '智谱', claim: true, unit: 'Token' },
+  { id: 'gemini', name: 'Gemini', org: 'Google Code Assist', unit: '%' },
+]
+
+function channelTabs(channel) {
+  const tabs = [
+    { id: 'overview', label: '总览' },
+    { id: 'accounts', label: '账号' },
+    { id: 'models', label: '模型' },
+    { id: 'usage', label: '用量' },
+    { id: 'balances', label: '额度' },
+  ]
+  if (channel.claim) tabs.push({ id: 'automation', label: '自动化' })
+  if (channel.id === 'gemini') tabs.push({ id: 'clients', label: '本机客户端' })
+  return tabs
+}
+
+function getChannelRpc(ctx) {
+  let connection
+  try { connection = ctx?.connection } catch { /* optional DSH service */ }
+  try { connection ??= ctx?.get?.('connection') } catch { /* not connected yet */ }
+  return typeof connection?.rpc?.call === 'function' ? connection.rpc : null
+}
+
+// Only the directory reads counts across providers. Account, model, quota and
+// login requests belong to the selected provider and are mounted on demand.
+function useChannelDirectory(ctx) {
+  const [transport, setTransport] = useState(() => getChannelRpc(ctx))
+  useEffect(() => {
+    const timer = setInterval(() => setTransport(getChannelRpc(ctx)), 2000)
+    return () => clearInterval(timer)
+  }, [ctx])
+  const rpc = useCallback(async (method, payload, timeout = 60000) => {
+    if (!transport || getChannelRpc(ctx) !== transport) throw new Error('渠道连接已断开，请重新连接。')
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), timeout)
+    try {
+      const result = await transport.call('/api', 'workbuddy-channels', { method, payload }, controller.signal)
+      if (getChannelRpc(ctx) !== transport) throw new Error()
+      if (result?.ok === false) throw new Error()
+      return result?.ok === true ? result.value : result
+    } catch {
+      throw new Error(controller.signal.aborted ? '渠道请求超时，请刷新后检查结果。' : '请求失败，请检查 DSH 渠道服务。')
+    } finally {
+      clearTimeout(timer)
+    }
+  }, [transport, ctx])
+  const directory = useLoader(async () => {
+    if (!transport) return {}
+    const providers = CHANNEL_ACCOUNT_PROVIDERS.map(item => item.id)
+    const result = await rpc('provider.status', { providers })
+    if (!isObj(result?.statuses)) throw new Error('无法读取渠道状态。')
+    return result.statuses
+  }, [rpc], 0)
+  return { ...directory, rpc, transport }
+}
+
+function ChannelAccountsModule({ channel, directory, attempts, accounts, rows, status, usage, balanceMap, onOpenTab }) {
+  const provider = channel.id
+  const { rpc, transport } = directory
+  const [busy, setBusy] = useState('')
+  const [message, setMessage] = useState(null)
+  const [query, setQuery] = useState('')
+  const [filter, setFilter] = useState('')
+  const [zcodeProvider, setZcodeProvider] = useState('bigmodel')
+  const [manualUrl, setManualUrl] = useState('')
+  const [editing, setEditing] = useState(null)
+  const [login, setLogin] = useState(() => {
+    const saved = attempts.current.get(provider)
+    return saved?.transport === transport ? saved : null
+  })
+  const mounted = useRef(true)
+  const popup = useRef(null)
+  const pending = useRef(false)
+  const today = usage.data?.days?.[0]
+  const byAccount = useMemo(() => new Map(channelUsageGroups(today ? [today] : [], false).map(item => [item.id, item])), [today])
+  const canCancel = ['minimax', 'minimaxintl', 'trae'].includes(provider)
+  const probeOnly = provider === 'loomy' || provider === 'zcode'
+  const disabled = !!busy || !!login || !!accounts.error || !!editing
+  const needle = query.trim().toLowerCase()
+  const now = Date.now()
+  const visible = rows.map((row, index) => ({
+    ...row, index,
+    expired: row.expiresAt > 0 && row.expiresAt <= now,
+    limited: Object.entries(obj(row.modelRateLimits)).filter(([, until]) => until > now),
+  })).filter(row => {
+    if (filter === 'enabled' && !row.enabled) return false
+    if (filter === 'disabled' && row.enabled) return false
+    if (filter === 'refreshable' && !row.refreshable) return false
+    if (filter === 'expired' && !row.expired) return false
+    if (filter === 'limited' && !row.limited.length) return false
+    return !needle || [row.id, row.nickname].some(value => value.toLowerCase().includes(needle))
+  })
+  const refreshTargets = visible.filter(row => probeOnly || row.refreshable)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      try { popup.current?.close() } catch { /* window already closed */ }
+    }
+  }, [])
+
+  function refresh() {
+    return Promise.all([directory.reload(), accounts.reload(), usage.reload()])
+  }
+
+  function finishLogin(tone, text) {
+    if (attempts.current.get(provider) !== login) return
+    attempts.current.delete(provider)
+    if (!mounted.current) return
+    setLogin(null)
+    setManualUrl('')
+    setMessage({ tone, text })
+    void refresh()
+  }
+
+  useEffect(() => {
+    if (!login || busy) return
+    if (login.transport !== transport) {
+      if (attempts.current.get(provider) === login) attempts.current.delete(provider)
+      setLogin(null)
+      setManualUrl('')
+      setMessage({ tone: 'warn', text: '渠道连接已切换，请检查账号列表。' })
+      return
+    }
+    let alive = true
+    // The user may revisit this tab while the browser authorization page is starting.
+    if (login.starting) {
+      login.starting.then(next => {
+        if (alive) setLogin(next)
+      }, () => {
+        if (!alive) return
+        setLogin(null)
+        setMessage({ tone: 'bad', text: '无法启动渠道登录，请重试。' })
+      })
+      return () => { alive = false }
+    }
+    let timer
+    async function poll() {
+      if (!alive || pending.current || attempts.current.get(provider) !== login) return
+      if (Date.now() - login.startedAt >= 600000) {
+        finishLogin('warn', '登录等待超时，请重新登录。')
+        return
+      }
+      try {
+        const result = await rpc('login.poll', { provider, accountId: login.accountId }, 30000)
+        if (!alive || pending.current) return
+        if (result?.done || result?.error) {
+          if (result.success === true && !result.error) finishLogin('ok', '登录成功。')
+          else finishLogin('bad', '登录未完成，请重新登录。')
+          return
+        }
+      } catch {
+        if (!alive || pending.current) return
+        setMessage({ tone: 'warn', text: '暂时无法确认登录状态，正在重试。' })
+      }
+      timer = setTimeout(poll, 2500)
+    }
+    timer = setTimeout(poll, 2500)
+    return () => { alive = false; clearTimeout(timer) }
+  }, [login, busy, rpc, provider, transport])
+
+  async function run(action, operation) {
+    if (pending.current) return
+    pending.current = true
+    setBusy(action)
+    setMessage(null)
+    try {
+      await operation()
+    } catch (error) {
+      if (mounted.current) setMessage({ tone: 'bad', text: errText(error) })
+    } finally {
+      pending.current = false
+      if (mounted.current) setBusy('')
+    }
+  }
+
+  async function startLogin() {
+    const extra = provider === 'zcode' ? { zcodeProvider } : {}
+    try {
+      try {
+        popup.current = window.open('about:blank', '_blank')
+        if (popup.current) popup.current.opener = null
+      } catch { popup.current = null }
+      const attempt = { transport }
+      attempt.starting = rpc('account.create', { provider, ...extra }, 90000).then(result => {
+        if (typeof result?.accountId !== 'string' || !result.accountId) throw new Error('无法启动渠道登录。')
+        const url = safeHubLink(result.loginUrl)
+        if (result.loginUrl && !url) throw new Error('授权地址无效。')
+        const next = { accountId: result.accountId, url, startedAt: Date.now(), transport }
+        if (attempts.current.get(provider) === attempt) attempts.current.set(provider, next)
+        return next
+      })
+      attempts.current.set(provider, attempt)
+      let next
+      try {
+        next = await attempt.starting
+      } catch (error) {
+        if (attempts.current.get(provider) === attempt) attempts.current.delete(provider)
+        throw error
+      }
+      if (!mounted.current) return
+      setLogin(next)
+      if (next.url && popup.current && !popup.current.closed) {
+        try {
+          popup.current.location.replace(next.url)
+          popup.current = null
+        } catch { /* the link remains available on the card */ }
+      }
+    } finally {
+      try { popup.current?.close() } catch { /* best effort */ }
+      popup.current = null
+    }
+  }
+
+  async function cancelLogin() {
+    if (canCancel) await rpc('login.cancel', { provider, accountId: login.accountId }, 30000)
+    finishLogin('info', canCancel ? '已取消本次登录。' : '已停止等待，请关闭浏览器中的授权页。')
+  }
+
+  async function submitCallback() {
+    await rpc('account.completeLogin', { accountId: login.accountId, url: manualUrl.trim() }, 30000)
+    setManualUrl('')
+    setMessage({ tone: 'info', text: '回调已提交，正在确认授权。' })
+  }
+
+  async function saveNickname() {
+    const nickname = editing.nickname.trim()
+    if (!nickname) return
+    await rpc('account.update', { accountId: editing.id, patch: { nickname } })
+    if (!mounted.current) return
+    setEditing(null)
+    await accounts.reload()
+  }
+
+  async function refreshVisible() {
+    let failed = 0
+    for (const row of refreshTargets) {
+      if (!mounted.current) return
+      try { await rpc('account.refresh', { accountId: row.id }, 90000) } catch { failed += 1 }
+    }
+    if (!mounted.current) return
+    setMessage({ tone: failed ? 'warn' : 'ok', text: (probeOnly ? '检查' : '刷新') + '成功 ' + (refreshTargets.length - failed) + ' 个，失败 ' + failed + ' 个。' })
+    await refresh()
+  }
+
+  function accountRow(account) {
+    const { id, index, enabled, nickname } = account
+    const expires = account.expiresAt ? fmtTime(account.expiresAt, { seconds: false }) : '—'
+    const counter = byAccount.get(id)
+    const balance = balanceMap.get(id)
+    const limits = account.limited.map(([model, until]) => model + ' · ' + fmtTime(until, { seconds: false }) + ' 恢复')
+    function change(method, payload) {
+      void run(method + id, async () => {
+        const result = await rpc(method, payload, 90000)
+        if (!mounted.current) return
+        if (method === 'account.test') {
+          const latency = result?.ms ?? result?.latencyMs
+          const model = result?.modelId ? ' · ' + result.modelId : ''
+          const suffix = Number.isFinite(latency) ? ' · ' + Math.round(latency) + ' ms' : ''
+          const reset = result?.resetTimeMs > Date.now() ? ' · 预计恢复于 ' + fmtTime(result.resetTimeMs, { seconds: false }) : ''
+          const passed = result?.ok === true
+          setMessage({ tone: passed ? 'ok' : 'bad', text: nickname + (passed ? ' 测试通过' : ' 测试未通过') + model + suffix + reset })
+        } else {
+          if (method === 'account.refresh') setMessage({ tone: 'ok', text: nickname + (probeOnly ? ' 凭据已检查。' : ' 凭据已刷新。') })
+          await refresh()
+        }
+      })
+    }
+    function move(offset) {
+      const orderedIds = rows.map(row => row.id)
+      orderedIds.splice(index, 1)
+      orderedIds.splice(index + offset, 0, id)
+      change('account.reorder', { provider, orderedIds })
+    }
+    return h('tr', { key: id },
+      h('td', { 'data-col': '优先级' }, h('div', { className: 'wbx-row' },
+        h('strong', null, index + 1),
+        rows.length > 1 ? h(Btn, { mini: true, disabled: disabled || !index, title: '上移 ' + nickname, onClick: () => move(-1) }, '上移') : null,
+        rows.length > 1 ? h(Btn, { mini: true, disabled: disabled || index === rows.length - 1, title: '下移 ' + nickname, onClick: () => move(1) }, '下移') : null)),
+      h('td', { 'data-col': '账号', title: nickname }, h('div', null,
+        h('strong', null, nickname),
+        account.refreshable ? h('div', { className: 'wbx-muted' }, '可刷新凭据') : null)),
+      h('td', { 'data-col': '状态' }, h('div', { className: 'wbx-row' },
+        h(Switch, { label: '启用 ' + nickname, checked: enabled, disabled,
+          onChange: value => change('account.update', { accountId: id, patch: { enabled: value } }) }),
+        h(Chip, { tone: enabled ? 'ok' : 'idle' }, enabled ? '已启用' : '已停用'),
+        limits.length ? h(Chip, { tone: 'warn', title: limits.join('\n') }, limits.length + ' 个模型限额中') : null)),
+      h('td', { 'data-col': '有效期' }, expires,
+        account.expired ? h('div', null, h(Chip, { tone: 'warn' }, account.refreshable ? '已到期，可刷新' : '需重新登录')) : null),
+      h('td', { 'data-col': '今日请求' }, today ? fmtInt(counter?.requests) : '—'),
+      h('td', { 'data-col': '今日 Token' }, today ? channelTokenCount(counter || {}) : '—'),
+      h('td', { 'data-col': '剩余额度' }, balance ? channelBalanceText(balance, channel) : '—'),
+      h('td', { 'data-col': '操作' }, h('div', { className: 'wbx-row' },
+        h(Btn, { mini: true, disabled, busy: busy === 'account.test' + id, onClick: () => change('account.test', { accountId: id }) }, '测试'),
+        probeOnly || account.refreshable ? h(Btn, { mini: true, disabled, busy: busy === 'account.refresh' + id,
+          onClick: () => change('account.refresh', { accountId: id }) }, probeOnly ? '检查凭据' : '刷新凭据') : null,
+        h(Btn, { mini: true, disabled, title: '修改 ' + nickname + ' 的备注', onClick: () => setEditing({ id, nickname }) }, '改名'),
+        h(Btn, { mini: true, variant: 'danger', disabled, onClick: () => {
+          if (window.confirm('确认删除「' + nickname + '」及其登录凭据？')) change('account.delete', { accountId: id })
+        } }, '删除'))))
+  }
+
+  const columns = ['优先级', '账号', '状态', '有效期', '今日请求', '今日 Token', '剩余额度', '操作']
+  return h('div', { className: 'wbx-stack' },
+    h('div', { className: 'wbx-stats' },
+      h(Stat, { label: '账号总数', value: accounts.data ? rows.length : '—' }),
+      h(Stat, { label: '就绪账号', value: status.accounts?.enabled ?? '—', tone: 'ok' }),
+      h(Stat, { label: '已停用', value: accounts.data ? rows.filter(row => !row.enabled).length : '—' }),
+      h(Stat, { label: '可刷新凭据', value: accounts.data ? rows.filter(row => row.refreshable).length : '—' })),
+    h(Card, { title: channel.name + ' 账号池', sub: channel.org,
+      side: h(React.Fragment, null,
+        status.closed ? h(Chip, { tone: 'warn' }, '渠道已停用') : null,
+        h(Btn, { mini: true, busy: accounts.loading, disabled: !!busy, onClick: refresh }, '刷新'),
+        h(Btn, { mini: true, disabled: !rows.length, onClick: () => onOpenTab('balances') }, '查看额度'),
+        provider === 'zcode' ? h(ChannelSelect, { label: '选择登录站点', value: zcodeProvider,
+          choices: [['bigmodel', 'BigModel'], ['zai', 'Z.ai']], onChange: value => setZcodeProvider(value || 'bigmodel') }) : null,
+        h(Btn, { mini: true, variant: 'primary', busy: busy === 'login' || !!login?.starting, disabled,
+          onClick: () => run('login', startLogin) }, '添加账号')) },
+      message ? h(Notice, { tone: message.tone, onClose: () => setMessage(null) }, message.text) : null,
+      editing ? h('form', { className: 'wbx-auto-sub', onSubmit: event => {
+        event.preventDefault()
+        if (!busy && !accounts.error) void run('rename', saveNickname)
+      } },
+        h(Field, { label: '账号备注', disabled: !!busy, value: editing.nickname,
+          onChange: value => setEditing({ ...editing, nickname: value.slice(0, 120) }) }),
+        h('div', { className: 'wbx-row' },
+          h('button', { type: 'submit', className: 'wbx-btn wbx-btn--primary', disabled: !!busy || !!accounts.error || !editing.nickname.trim() }, '保存备注'),
+          h(Btn, { disabled: !!busy, onClick: () => setEditing(null) }, '取消'))) : null,
+      login?.accountId ? h('div', { className: 'wbx-auto-sub' },
+        h('div', { className: 'wbx-row' },
+          h('strong', { role: 'status' }, '等待授权…'),
+          login.url ? h('a', { className: 'wbx-update-link', href: login.url, target: '_blank', rel: 'noopener noreferrer' }, '打开授权页') : null,
+          h(Btn, { mini: true, busy: busy === 'cancel', disabled: !!busy, onClick: () => run('cancel', cancelLogin) }, '取消登录')),
+        provider === 'gemini' ? h('div', { className: 'wbx-row' },
+          h(Field, { type: 'password', value: manualUrl, label: '浏览器无法访问 localhost 时，可在此提交完整回调链接', onChange: setManualUrl }),
+          h(Btn, { mini: true, disabled: !manualUrl.trim() || !!busy, onClick: () => run('callback', submitCallback) }, '提交回调')) : null) : null,
+      rows.length ? h('div', { className: 'wbx-filter-bar' },
+        h('input', { className: 'wbx-input wbx-filter-search', type: 'search', value: query, 'aria-label': '搜索账号',
+          placeholder: '搜索账号名称或 ID', onChange: event => setQuery(event.target.value) }),
+        h(ChannelSelect, { label: '全部状态', value: filter, choices: [['enabled', '已启用'], ['disabled', '已停用'], ['refreshable', '可刷新凭据'], ['expired', '已到期'], ['limited', '模型限额中']], onChange: setFilter }),
+        h('span', { className: 'wbx-muted' }, visible.length + ' / ' + rows.length + ' 个账号'),
+        h(Btn, { className: 'wbx-row-end', mini: true, disabled: disabled || !refreshTargets.length, busy: busy === 'refreshVisible',
+          onClick: () => run('refreshVisible', refreshVisible) }, probeOnly ? '检查筛选内凭据' : '刷新筛选内凭据')) : null,
+      accounts.loading && !accounts.data ? h(Skeleton, null) : null,
+      visible.length ? h('div', { className: 'wbx-table-wrap' }, h('table', { className: 'wbx-table wbx-channel-accounts' },
+        h('thead', null, h('tr', null, columns.map(label => h('th', { key: label }, label)))),
+        h('tbody', null, visible.map(accountRow)))) : null,
+      rows.length && !visible.length ? h(Empty, null, '没有匹配的账号。') : null,
+      !login && accounts.data && !rows.length ? h(Empty, null, '尚未添加 ' + channel.name + ' 账号。') : null))
+}
+
+    // ===== src/client/07f-usage.js =====
+// The request ring holds at most 500 entries across all channels. Only the
+// persisted UTC+8 day buckets can answer per-provider totals over time.
+const CHANNEL_COUNTERS = ['requests', 'reportedRequests', 'errors', 'inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens', 'reasoningTokens']
+
+function channelDay(ms) {
+  return new Date(ms + 8 * 3600000).toISOString().slice(0, 10)
+}
+
+function sumChannelCounters(rows) {
+  const totals = {}
+  for (const field of CHANNEL_COUNTERS) {
+    totals[field] = rows.reduce((sum, row) => sum + num(row[field]), 0)
+  }
+  return totals
+}
+
+function channelUsageDays(history, provider, now) {
+  const days = new Map(history.map(item => [item.day, item]))
+  return Array.from({ length: 30 }, (_, offset) => {
+    const day = channelDay(now - offset * 86400000)
+    const providers = arr(days.get(day)?.channels).flatMap(group => arr(group.providers).filter(item => item.provider === provider))
+    const accounts = providers.flatMap(item => arr(item.accounts))
+    return { day, accounts, totals: sumChannelCounters(providers.map(item => obj(item.totals))) }
+  })
+}
+
+function useChannelUsage(rpc, provider, tab) {
+  const enabled = ['overview', 'accounts', 'usage'].includes(tab)
+  return useLoader(async () => {
+    const [history, current] = await Promise.allSettled([
+      rpc('usage.tokenLedgerHistory', { sinceDays: 30 }),
+      rpc('usage.tokenLedger', { limit: 500 }),
+    ])
+    const dayRows = history.value?.history
+    const entries = current.value?.snapshot?.entries
+    if (!Array.isArray(dayRows) && !Array.isArray(entries)) throw new Error('渠道用量读取失败。')
+    return {
+      days: Array.isArray(dayRows) ? channelUsageDays(dayRows, provider, Date.now()) : null,
+      entries: Array.isArray(entries) ? entries.filter(item => item?.provider === provider) : null,
+    }
+  }, [rpc, provider], 30000, enabled)
+}
+
+function channelUsageGroups(days, byModel) {
+  const groups = new Map()
+  function add(id, totals) {
+    if (!groups.has(id)) groups.set(id, [])
+    groups.get(id).push(totals)
+  }
+  for (const day of days) {
+    for (const account of day.accounts) {
+      if (byModel) {
+        for (const model of arr(account.models)) add(model.model, model)
+      } else add(account.accountId, obj(account.totals))
+    }
+  }
+  return Array.from(groups, ([id, counters]) => ({ id, ...sumChannelCounters(counters) }))
+    .sort((a, b) => b.inputTokens + b.outputTokens - a.inputTokens - a.outputTokens)
+}
+
+function channelTokenCount(row) {
+  if (row.usageReported === false || (row.reportedRequests === 0 && row.requests > 0)) return '—'
+  return fmtCompact(num(row.inputTokens) + num(row.outputTokens))
+}
+
+function ChannelUsage({ usage, names, channel, directory }) {
+  const [range, setRange] = useState(7)
+  const [upstream, setUpstream] = useState(false)
+  const [selected, setSelected] = useState('')
+  const accountId = names.has(selected) ? selected : names.keys().next().value
+  const days = arr(usage.data?.days).slice(0, range)
+  const totals = sumChannelCounters(days.map(day => day.totals))
+  const cacheBase = totals.inputTokens + totals.cacheReadTokens
+  const hasUsage = !totals.requests || totals.reportedRequests > 0
+  const chronological = days.slice().reverse()
+  const labels = chronological.map(day => day.day.slice(5))
+  const counts = field => chronological.map(day => day.totals[field])
+  const chart = range > 1 && totals.requests > 0
+  const unreported = totals.requests - totals.reportedRequests
+  return h('div', { className: 'wbx-stack' },
+    h('div', { className: 'wbx-row' },
+      h('strong', null, channel.name + ' 用量'),
+      h('span', { className: 'wbx-muted' }, '按北京时间统计'),
+      h('span', { className: 'wbx-row-end' }),
+      h(ChannelSegments, { label: '用量区间', values: [[1, '今日'], [7, '近 7 天'], [30, '近 30 天']], selected: range, onSelect: setRange })),
+    usage.error ? h(ChannelReadError, { result: usage }) : null,
+    usage.loading && !usage.data ? h(Skeleton, null) : null,
+    usage.data && !days.length ? h(Notice, { tone: 'warn' }, '日汇总暂不可用。') : null,
+    days.length ? h('div', { className: 'wbx-stats' },
+      h(Stat, { label: '请求次数', value: fmtInt(totals.requests), sub: fmtInt(totals.errors) + ' 次失败' }),
+      h(Stat, { label: '成功率', value: totals.requests ? fmtPct(1 - totals.errors / totals.requests) : '—', tone: totals.errors ? 'warn' : 'ok' }),
+      h(Stat, { label: 'Token 合计', value: channelTokenCount(totals), sub: unreported ? unreported + ' 次未报告用量' : '' }),
+      h(Stat, { label: '输入 / 输出', value: hasUsage ? fmtCompact(totals.inputTokens) + ' / ' + fmtCompact(totals.outputTokens) : '—' }),
+      h(Stat, { label: '推理 Token', value: hasUsage ? fmtCompact(totals.reasoningTokens) : '—' }),
+      h(Stat, { label: '缓存命中率', value: cacheBase ? fmtPct(totals.cacheReadTokens / cacheBase) : '—',
+        sub: hasUsage ? '读取 ' + fmtCompact(totals.cacheReadTokens) + ' · 写入 ' + fmtCompact(totals.cacheWriteTokens) : '' })) : null,
+    chart ? h('div', { className: 'wbx-grid' },
+      hasUsage ? h(Card, { title: '每日 Token' }, h(LineChart, { labels, ariaLabel: '输入输出 Token 趋势',
+        series: [{ label: '输入', values: counts('inputTokens') }, { label: '输出', className: 'wbx-line--alt', values: counts('outputTokens') }] })) : null,
+      h(Card, { title: '每日请求' }, h(BarChart, { labels, values: counts('requests'), height: 140, ariaLabel: '每日请求次数' }))) : null,
+    days.length ? h('div', { className: 'wbx-grid' },
+      h(ChannelUsageTable, { title: '按账号', rows: channelUsageGroups(days, false), names }),
+      h(ChannelUsageTable, { title: '按模型', rows: channelUsageGroups(days, true) })) : null,
+    channel.id === 'cline' && accountId ? h('div', { className: 'wbx-row' },
+      h(ChannelSegments, { label: '请求记录来源', values: [[false, '渠道记录'], [true, '上游记录']], selected: upstream, onSelect: setUpstream }),
+      upstream ? h('select', { className: 'wbx-select', 'aria-label': '上游记录账号', value: accountId, onChange: event => setSelected(event.target.value) },
+        Array.from(names, ([id, nickname]) => h('option', { key: id, value: id }, nickname))) : null) : null,
+    upstream && accountId ? h(ClineRecent, { key: accountId, rpc: directory.rpc, names, accountId }) : h(ChannelRecent, { usage, names }))
+}
+
+function ClineRecent({ rpc, names, accountId }) {
+  const usage = useLoader(async () => {
+    const result = await rpc('cline.requestLog', { provider: 'cline', accountId, limit: 100 })
+    if (!Array.isArray(result?.rows)) throw new Error('暂时无法读取 Cline 请求记录。')
+    const entries = result.rows.map(row => {
+      // Compare output text against the generation time after the first text chunk.
+      const output = num(row.outputTokens) - num(row.reasoningTokens)
+      const elapsed = row.totalMs - row.ttfcMs
+      const tps = row.usageReported && row.ttfcMs > 0 && elapsed > 0 && output > 0 ? output * 1000 / elapsed : null
+      return { ...row, accountId, durationMs: row.totalMs, tps }
+    })
+    return { entries }
+  }, [rpc, accountId], 0)
+  return h('div', { className: 'wbx-stack' },
+    usage.error ? h(ChannelReadError, { result: usage }) : null,
+    h(ChannelRecent, { usage, names, cline: true }))
+}
+
+function ChannelUsageTable({ title, rows, names }) {
+  return h(Card, { title, sub: fmtInt(rows.length) + ' 项' },
+    !rows.length ? h(Empty, null, '此区间暂无请求。') : h('div', { className: 'wbx-table-wrap wbx-channel-compact' },
+      h('table', { className: 'wbx-table' },
+        h('thead', null, h('tr', null, ['名称', '请求', 'Token', '失败', '成功率'].map(label => h('th', { key: label }, label)))),
+        h('tbody', null, rows.map(row => {
+          const name = names?.get(row.id) || (row.id === '-' ? '未记录' : row.id)
+          return h('tr', { key: row.id },
+            h('td', { title: name }, name), h('td', null, fmtInt(row.requests)), h('td', null, channelTokenCount(row)),
+            h('td', null, fmtInt(row.errors)), h('td', null, row.requests ? fmtPct(1 - row.errors / row.requests) : '—'))
+        })))))
+}
+
+function ChannelRecent({ usage, names, cline = false }) {
+  const [limit, setLimit] = useState(10)
+  const [page, setPage] = useState(1)
+  const [filters, setFilters] = useState({})
+  function setFilter(key, value) {
+    setFilters(previous => ({ ...previous, [key]: value }))
+    setPage(1)
+  }
+  const entries = arr(usage.data?.entries)
+  const query = str(filters.query).trim().toLowerCase()
+  const accountNames = new Map()
+  const models = new Set()
+  const filtered = entries.filter(entry => {
+    const name = names.get(entry.accountId) || entry.accountId || '—'
+    if (entry.accountId) accountNames.set(entry.accountId, name)
+    if (entry.model) models.add(entry.model)
+    if (filters.outcome && filters.outcome !== (entry.error ? 'error' : 'ok')) return false
+    if (filters.account && entry.accountId !== filters.account) return false
+    if (filters.model && entry.model !== filters.model) return false
+    return !query || [entry.accountId, name, entry.model].some(value => str(value).toLowerCase().includes(query))
+  })
+  const pages = Math.max(1, Math.ceil(filtered.length / limit))
+  const current = Math.min(page, pages)
+  const visible = filtered.slice((current - 1) * limit, current * limit)
+  const headers = ['时间', '模型', '账号', cline ? '上游' : '来源', '结果', '耗时', '首字', 'Token/s', '输入', '输出', '缓存命中', 'Token 合计']
+  if (cline) headers.push('推理强度', '推理 Token')
+  const detail = h('div', { className: 'wbx-table-wrap' },
+    h('table', { className: 'wbx-table wbx-table--req' },
+      h('thead', null, h('tr', null, headers.map(label => h('th', { key: label }, label)))),
+      h('tbody', null, visible.map((row, index) => {
+        const name = accountNames.get(row.accountId) || '—'
+        return h('tr', { key: str(row.ts) + '-' + index },
+          h('td', null, fmtTime(row.ts, { seconds: false })),
+          h('td', { title: row.model }, row.model), h('td', { title: name }, name),
+          h('td', null, cline ? row.upstream || '—' : row.channel === 'gateway' ? '网关' : '直连'),
+          h('td', null, h(Chip, { tone: row.error ? 'bad' : 'ok' }, row.error ? '失败' : '成功')),
+          h('td', null, row.durationMs ? fmtInt(row.durationMs) + ' ms' : '—'),
+          h('td', null, row.ttftMs ? fmtInt(row.ttftMs) + ' ms' : '—'),
+          h('td', null, fmtCredits(row.tps)),
+          h('td', null, row.usageReported === false ? '—' : fmtInt(row.inputTokens)),
+          h('td', null, row.usageReported === false ? '—' : fmtInt(row.outputTokens)),
+          h('td', null, row.cacheReadTokens ? fmtInt(row.cacheReadTokens) : '—'),
+          h('td', null, channelTokenCount(row)),
+          cline ? h('td', null, row.effort || '—') : null,
+          cline ? h('td', null, row.reasoningTokens ? fmtInt(row.reasoningTokens) : '—') : null)
+      }))))
+  return h(Card, {
+    title: cline ? 'Cline 上游记录' : '最近请求', sub: fmtInt(filtered.length) + ' 条',
+    side: h(React.Fragment, null,
+      h(ChannelSegments, { label: '每页条数', values: [[10, '10'], [20, '20'], [50, '50'], [100, '100']], selected: limit,
+        onSelect: value => { setLimit(value); setPage(1) } }),
+      h(Btn, { mini: true, busy: usage.loading, onClick: usage.reload }, '刷新')),
+  },
+    h('div', { className: 'wbx-filter-bar' },
+      h('input', { className: 'wbx-input wbx-filter-search', type: 'search', value: filters.query || '', 'aria-label': '搜索账号或模型',
+        placeholder: '搜索模型或账号', onChange: event => setFilter('query', event.target.value) }),
+      h(ChannelSelect, { label: '全部结果', choices: [['ok', '成功'], ['error', '失败']], value: filters.outcome || '', onChange: value => setFilter('outcome', value) }),
+      cline ? null : h(ChannelSelect, { label: '全部账号', choices: Array.from(accountNames), value: filters.account || '', onChange: value => setFilter('account', value) }),
+      h(ChannelSelect, { label: '全部模型', choices: Array.from(models, model => [model, model]), value: filters.model || '', onChange: value => setFilter('model', value) }),
+      Object.values(filters).some(Boolean) ? h(Btn, { mini: true, onClick: () => { setFilters({}); setPage(1) } }, '清除筛选') : null),
+    usage.loading && !usage.data ? h(Skeleton, null) : !usage.data?.entries ? h(Empty, null, '暂时无法读取请求明细。')
+      : visible.length ? detail : h(Empty, null, entries.length ? '没有匹配的请求。' : '此渠道暂无近期请求。'),
+    pages > 1 ? h('div', { className: 'wbx-row' },
+      h('span', { className: 'wbx-row-end wbx-muted' }, '第 ' + current + ' / ' + pages + ' 页'),
+      h(Btn, { mini: true, disabled: current === 1, onClick: () => setPage(current - 1) }, '上一页'),
+      h(Btn, { mini: true, disabled: current === pages, onClick: () => setPage(current + 1) }, '下一页')) : null)
+}
+
+    // ===== src/client/07f-workspace.js =====
+// One workspace is mounted per selected provider. Replacing the transport
+// remounts it to prevent showing the previous DSH connection's account data.
+function ChannelWorkspace({ channel, tab, directory, attempts, onOpenTab }) {
+  const provider = channel.id
+  const { rpc } = directory
+  const accounts = useLoader(async () => {
+    const result = await rpc('account.list', { provider })
+    if (!Array.isArray(result?.accounts)) throw new Error('账号列表读取失败。')
+    return result.accounts.filter(row => typeof row?.id === 'string' && row.id && (!row.provider || row.provider === provider)).map((row, index) => ({
+      id: row.id,
+      nickname: str(row.nickname) || '账号 ' + (index + 1),
+      enabled: row.enabled !== false,
+      expiresAt: row.expiresAt,
+      refreshable: row.refreshable === true,
+      modelRateLimits: obj(row.modelRateLimits),
+    }))
+  }, [provider, rpc], 45000)
+  const rows = arr(accounts.data)
+  const names = useMemo(() => new Map(rows.map(row => [row.id, row.nickname])), [accounts.data])
+  const usage = useChannelUsage(rpc, provider, tab)
+  const forceBalance = useRef(false)
+  const balanceLoader = useLoader(async () => {
+    const payload = forceBalance.current ? { provider, force: true } : { provider }
+    forceBalance.current = false
+    const data = await rpc('credits.balances', payload, 90000)
+    if (!Array.isArray(data?.accounts)) throw new Error('额度读取失败。')
+    return { rows: data.accounts.filter(row => row?.accountId), at: Date.now() }
+  }, [rpc, provider], 0, tab === 'balances' && rows.length > 0)
+  const balances = {
+    ...balanceLoader,
+    refresh() {
+      forceBalance.current = provider === 'gemini'
+      return balanceLoader.reload()
+    },
+  }
+  const balanceRows = arr(balances.data?.rows).filter(row => names.has(row.accountId))
+  const balanceMap = new Map(balanceRows.map(row => [row.accountId, row.balance]))
+  const status = obj(directory.data?.[provider])
+  const shared = { channel, directory, accounts, rows, names, balances, balanceRows, balanceMap, usage, status, onOpenTab }
+
+  let page
+  if (tab === 'accounts') page = h(ChannelAccountsModule, { ...shared, attempts })
+  else if (tab === 'models') page = h(ChannelCatalog, shared)
+  else if (tab === 'usage') page = h(ChannelUsage, shared)
+  else if (tab === 'balances') page = h(ChannelBalances, shared)
+  else if (tab === 'automation' && channel.claim) page = h(ChannelAutomation, shared)
+  else page = h(ChannelOverview, shared)
+
+  return h('div', { className: 'wbx-stack wbx-channel' },
+    directory.error ? h(ChannelReadError, { result: directory }) : null,
+    accounts.error ? h(ChannelReadError, { result: accounts }) : null,
+    page)
+}
+
+function ChannelReadError({ result }) {
+  return h(Notice, { tone: 'warn' }, h('div', { className: 'wbx-row', role: 'alert' },
+    result.error,
+    h(Btn, { mini: true, busy: result.loading, onClick: result.reload }, '重试')))
+}
+
+function ChannelSelect({ label, value, choices, onChange }) {
+  return h('select', { className: 'wbx-select', value, 'aria-label': label, onChange: event => onChange(event.target.value) },
+    h('option', { value: '' }, label),
+    choices.map(([id, text]) => h('option', { key: id, value: id }, text)))
+}
+
+function ChannelSegments({ values, selected, onSelect, label }) {
+  return h('div', { className: 'wbx-segmented', role: 'group', 'aria-label': label }, values.map(([value, text]) =>
+    h('button', {
+      type: 'button', key: value, className: 'wbx-seg', 'aria-pressed': value === selected,
+      'data-selected': value === selected ? 'true' : 'false', onClick: () => onSelect(value),
+    }, text)))
+}
+
+function ChannelOverview({ channel, status, directory, rows, accounts, usage, names, balances, balanceRows, onOpenTab }) {
+  const [changing, setChanging] = useState(false)
+  const [error, setError] = useState('')
+  const enabled = status.accounts?.enabled ?? rows.filter(account => account.enabled).length
+  const total = accounts.data ? rows.length : status.accounts?.total
+  const knownModels = Number.isFinite(status.models?.total)
+  const available = knownModels ? Math.max(0, status.models.total - num(status.models.disabled)) : null
+  const hasAccounts = total > 0
+  const closed = status.closed === true
+  const ready = !!enabled && !closed && available > 0
+  const totals = usage.data?.days?.[0]?.totals
+  const unit = channel.unit || '积分'
+  const values = balanceRows.map(row => row.balance?.total).filter(Number.isFinite)
+  const byQuota = unit === '%'
+  const amount = byQuota ? values.length : fmtCredits(values.reduce((sum, value) => sum + value, 0))
+
+  async function toggleProvider() {
+    const details = closed ? '启用全部账号并清空该渠道的禁用模型列表' : '停用全部账号并禁用该渠道的全部模型'
+    if (!window.confirm('确认在 ' + channel.name + ' ' + details + '？')) return
+    setChanging(true)
+    setError('')
+    try {
+      await directory.rpc('provider.setEnabled', { provider: channel.id, enabled: closed }, 90000)
+    } catch (err) {
+      setError(errText(err))
+    } finally {
+      await Promise.all([directory.reload(), accounts.reload()])
+      setChanging(false)
+    }
+  }
+
+  function jump(tab, label, value, suffix, tone) {
+    return h('button', { type: 'button', className: 'wbx-realm-card', onClick: () => onOpenTab(tab) },
+      h('span', { className: 'wbx-realm-head' },
+        h('strong', null, label), h('span', { className: 'wbx-row-end wbx-muted' }, '查看详情 ›')),
+      h('span', { className: 'wbx-realm-foot' },
+        h('span', { className: 'wbx-realm-v', 'data-tone': tone }, value ?? '—'),
+        h('span', { className: 'wbx-realm-of' }, suffix)))
+  }
+
+  const balanceTime = balances.data ? '更新于 ' + fmtTime(balances.data.at, { seconds: false }) : ''
+  const balanceLabel = byQuota ? '已读取额度的账号' : '剩余' + unit
+  return h('div', { className: 'wbx-stack' },
+    h('div', { className: 'wbx-overview-bar' },
+      h('strong', null, channel.name), channel.org ? h('span', null, channel.org) : null,
+      h(Pill, { tone: ready ? 'ok' : hasAccounts ? 'warn' : 'idle' },
+        directory.error ? '状态未知' : closed ? '渠道已停用' : !hasAccounts ? '待登录' : !enabled ? '暂无就绪账号' : !available ? '等待模型目录' : '已接入'),
+      h('span', { className: 'wbx-row-end' }),
+      hasAccounts && knownModels ? h(Btn, { mini: true, busy: changing, disabled: !!directory.error || !!accounts.error,
+        variant: closed ? 'primary' : 'quiet', onClick: toggleProvider }, closed ? '启用渠道' : '停用渠道') : null,
+      h(Btn, { mini: true, variant: 'primary', onClick: () => onOpenTab('accounts') }, hasAccounts ? '管理账号' : '添加账号')),
+    error ? h(Notice, { tone: 'bad' }, error) : null,
+    h('div', { className: 'wbx-realm-cards' },
+      jump('accounts', '就绪账号', total == null ? null : fmtInt(enabled), '/ ' + (total ?? '—') + ' 个账号', enabled ? 'ok' : 'idle'),
+      jump('models', '启用模型', available, knownModels ? '/ ' + status.models.total + ' 个模型' : '目录待同步', 'accent'),
+      jump('balances', balanceLabel, values.length ? amount : null, values.length ? balanceTime : hasAccounts ? '进入额度页查询' : '待登录', 'default')),
+    balances.error ? h(ChannelReadError, { result: balances }) : null,
+    usage.error ? h(ChannelReadError, { result: usage }) : null,
+    h('div', { className: 'wbx-metric-row' },
+      h(ChannelMetric, { label: '今日请求', value: totals && fmtInt(totals.requests), unit: '次' }),
+      h(ChannelMetric, { label: '今日 Token', value: totals && fmtCompact(totals.inputTokens + totals.outputTokens), unit: 'Token' }),
+      h(ChannelMetric, { label: '请求成功率', value: totals?.requests ? fmtPct(1 - totals.errors / totals.requests) : '—',
+        tone: totals?.requests ? totals.errors ? 'warn' : 'ok' : undefined })),
+    h(ChannelRecent, { usage, names }))
+}
+
+function ChannelMetric({ label, value, unit, tone }) {
+  return h('div', { className: 'wbx-metric-cell' },
+    h('p', { className: 'wbx-metric-k' }, label),
+    h('div', { className: 'wbx-metric-v', 'data-tone': tone }, value ?? '—',
+      unit && value != null ? h('span', { className: 'wbx-metric-unit' }, unit) : null))
+}
+
+const CHANNEL_CLAIM_STATES = {
+  claimed: ['领取成功', 'ok'],
+  'already-claimed': ['已领取', 'idle'],
+  inactive: ['活动未开启', 'idle'],
+  unconfirmed: ['未确认到账', 'warn'],
+  failed: ['领取失败', 'bad'],
+}
+
+function ChannelClaimResults({ results, names }) {
+  const pending = results.some(item => item.outcome.kind === 'unconfirmed')
+  const needsActivation = results.some(item => item.outcome.actionRequired)
+  const failed = results.filter(item => item.outcome.kind === 'failed').length
+  return h('div', { className: 'wbx-stack' },
+    failed ? h(Notice, { tone: 'bad' }, failed + ' 项领取失败，请检查账号登录状态。') : null,
+    pending ? h(Notice, { tone: 'warn' }, '部分奖励尚未确认到账，请稍后刷新额度。') : null,
+    needsActivation ? h(Notice, { tone: 'warn' }, '请先用待开通的账号登录官方客户端，再回来签到。') : null,
+    h('div', { className: 'wbx-table-wrap wbx-channel-compact' },
+      h('table', { className: 'wbx-table', style: { minWidth: '100%' }, 'aria-label': '本次手动签到结果' },
+        h('thead', null, h('tr', null, ['账号', '本次签到', '获得奖励'].map(label => h('th', { key: label }, label)))),
+        h('tbody', null, results.map(({ accountId, outcome }, index) => {
+          // ZCode can return multiple grants in different units for one account.
+          const [label, tone] = outcome.actionRequired ? ['待开通', 'warn'] : CHANNEL_CLAIM_STATES[outcome.kind]
+          const name = names.get(accountId) || '已移除账号'
+          const previous = outcome.coversToday === false && ['already-claimed', 'claimed'].includes(outcome.kind)
+          const amount = outcome.kind === 'claimed' && outcome.credit > 0
+            ? '+' + fmtCredits(outcome.credit) + (outcome.unit === 'token' ? ' Token' : ' 积分') : '—'
+          return h('tr', { key: accountId + '-' + index },
+            h('td', { title: name }, name),
+            h('td', null, h(Pill, { tone }, label), previous ? ' 非今日轮次' : null),
+            h('td', null, amount))
+        })))))
+}
+
+function ChannelAutomation({ channel, directory, accounts, rows, names, balances, onOpenTab }) {
+  const { rpc } = directory
+  const provider = channel.id
+  const manualOnly = provider === 'zcode'
+  const [busy, setBusy] = useState('')
+  const [error, setError] = useState('')
+  const [results, setResults] = useState(null)
+  const auto = useLoader(async () => {
+    const data = await rpc('usage.autoCheckin', {})
+    if (typeof data?.autoCheckin?.enabled !== 'boolean') throw new Error('自动签到状态读取失败。')
+    return data.autoCheckin
+  }, [rpc], 0, !manualOnly)
+  const daily = useLoader(async () => {
+    const data = await rpc('checkin.status', { provider }, 90000)
+    const counts = data?.accounts
+    if (data?.provider !== provider || !counts ||
+      ![counts.confirmed, counts.notCheckedIn, counts.unknown].every(Number.isSafeInteger) ||
+      counts.confirmed + counts.notCheckedIn + counts.unknown !== counts.total) {
+      throw new Error('今日签到状态读取失败。')
+    }
+    return data
+  }, [rpc, provider, rows.length], 0, channel.checkin === true && rows.length > 0)
+  const automatic = auto.error ? null : auto.data
+  const running = automatic?.running === true
+  const recent = arr(automatic?.channels).find(item => item?.provider === provider)
+  const counts = daily.error ? null : daily.data?.accounts
+  const disabled = rows.filter(row => !row.enabled).length
+  const locked = !!busy || running || (!manualOnly && auto.loading)
+
+  // A global run can finish between two polls, including immediately after enabling it.
+  const lastRun = useRef(null)
+  useEffect(() => {
+    if (!automatic) return
+    const previous = lastRun.current
+    lastRun.current = automatic.lastAt || 0
+    if (previous === null || previous === lastRun.current || !rows.length) return
+    if (channel.checkin) void daily.reload()
+    if (balances.data) void balances.reload()
+  }, [automatic, rows.length, channel.checkin, daily.reload, balances.data, balances.reload])
+
+  // Only poll the local scheduler while a run is in progress.
+  useEffect(() => {
+    if (!running || auto.loading) return
+    const timer = setTimeout(auto.reload, 3000)
+    return () => clearTimeout(timer)
+  }, [running, auto.loading, auto.reload])
+
+  async function toggle(enabled) {
+    const message = enabled ? '开启全部支持自动签到的渠道？今天尚未完成的渠道会立即尝试签到。'
+      : '关闭全部支持自动签到的渠道的每日自动签到？'
+    if (locked || !window.confirm(message)) return
+    setBusy('toggle')
+    setError('')
+    try {
+      const data = await rpc('usage.autoCheckin', { enabled })
+      if (data?.autoCheckin?.enabled !== enabled) throw new Error('自动签到设置未生效。')
+    } catch (err) {
+      setError(errText(err))
+    } finally {
+      await auto.reload()
+      setBusy('')
+    }
+  }
+
+  async function claim() {
+    if (locked || !rows.length || accounts.error) return
+    if (disabled && !window.confirm('为 ' + channel.name + ' 全部账号签到？其中包含 ' + disabled + ' 个已停用账号。')) return
+    setBusy('claim')
+    setError('')
+    setResults(null)
+    try {
+      const data = await rpc('credits.claimAll', { provider }, 180000)
+      if (!Array.isArray(data?.results) || !data.results.length || data.results.some(item =>
+        !names.has(item?.accountId) || !Object.hasOwn(CHANNEL_CLAIM_STATES, item?.outcome?.kind))) {
+        throw new Error('未取得完整签到结果，请检查额度后再试。')
+      }
+      setResults(data.results)
+      if (channel.checkin) void daily.reload()
+      if (balances.data) void balances.reload()
+    } catch (err) {
+      setError(errText(err))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  return h('div', { className: 'wbx-stack' },
+    h('div', { className: 'wbx-overview-bar' },
+      h('strong', null, channel.name + ' 每日签到'),
+      manualOnly ? h(Chip, null, '仅手动签到') : null,
+      h('span', { className: 'wbx-row-end' }),
+      h(Btn, { mini: true, onClick: () => onOpenTab('accounts') }, rows.length ? '管理账号' : '添加账号'),
+      h(Btn, { mini: true, onClick: () => onOpenTab('balances') }, '查看额度')),
+    error ? h(Notice, { tone: 'bad' }, error) : null,
+    h(Card, { title: channel.name + ' 账号', sub: accounts.data ? rows.length + ' 个账号' + (disabled ? '，含 ' + disabled + ' 个已停用账号' : '') : '',
+      side: h(React.Fragment, null,
+        channel.checkin && rows.length ? h(Btn, { mini: true, busy: daily.loading, disabled: locked, onClick: daily.reload }, '刷新状态') : null,
+        h(Btn, { variant: 'primary', busy: busy === 'claim', busyLabel: '正在签到',
+          disabled: locked || !!accounts.error || !rows.length, onClick: claim }, '签到全部账号')) },
+      accounts.loading && !accounts.data ? h(Skeleton, null) : null,
+      accounts.data && !rows.length ? h(Empty, null, '请先添加 ' + channel.name + ' 账号。') : null,
+      daily.error ? h(ChannelReadError, { result: daily }) : null,
+      channel.checkin && rows.length ? h('div', { className: 'wbx-auto-grid-3' },
+        h(AutoTile, { label: '今日已签', value: counts?.confirmed ?? '—', tone: counts?.confirmed ? 'ok' : undefined,
+          sub: daily.data?.checkedAt ? '查询于 ' + fmtIso(daily.data.checkedAt) : null }),
+        h(AutoTile, { label: '今日未签', value: counts?.notCheckedIn ?? '—', tone: counts?.notCheckedIn ? 'accent' : undefined }),
+        h(AutoTile, { label: '状态未知', value: counts?.unknown ?? '—', tone: counts?.unknown ? 'warn' : undefined })) : null,
+      results ? h(ChannelClaimResults, { results, names }) : null),
+    manualOnly ? null : h(Card, { title: '全局自动签到', sub: '影响所有支持自动签到的渠道，ZCode 需手动签到。',
+      side: h(React.Fragment, null,
+        h(Btn, { mini: true, busy: auto.loading, disabled: !!busy, onClick: auto.reload }, '刷新'),
+        automatic ? h(SwitchLine, { checked: automatic.enabled, disabled: locked, onChange: toggle }, '每日自动签到') : null) },
+      auto.error ? h(ChannelReadError, { result: auto }) : null,
+      auto.loading && !auto.data ? h(Skeleton, null) : null,
+      automatic ? h('div', { className: 'wbx-row' },
+        h(Pill, { tone: automatic.enabled ? 'ok' : 'idle' }, running ? '执行中' : automatic.enabled ? '已开启' : '已关闭'),
+        recent ? h('span', null, channel.name + ' · ' + recent.text) : null,
+        h('span', { className: 'wbx-muted' }, automatic.lastAt ? '上次执行 ' + fmtTime(automatic.lastAt, { seconds: false }) : '暂无执行记录')) : null))
+}
+
+    // ===== src/client/07g-clients.js =====
+// Native discovery takes a provider ID. Only custom APIs take an endpoint and key.
+const LOCAL_CLIENTS = { codex: 'Codex / ChatGPT', claude: 'Claude', gemini: 'Gemini', api: 'API 账号' }
+const CLIENT_API_FORMATS = [
+  { value: 'openai-chat', label: 'OpenAI Chat Completions', path: '/chat/completions' },
+  { value: 'openai-responses', label: 'OpenAI Responses', path: '/responses' },
+  { value: 'anthropic-messages', label: 'Anthropic Messages', path: '/messages' },
+]
+const CLIENT_QUOTA_WINDOWS = {
+  five_hour: '5 小时', weekly: '每周',
+  seven_day_fable: 'Fable 每周', seven_day_opus: 'Opus 每周', seven_day_sonnet: 'Sonnet 每周',
+  seven_day_oauth_apps: 'OAuth 应用每周', primary_window: '主配额', secondary_window: '次配额',
+}
+
+async function clientAccountRequest(path, body, timeout = 20000) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeout)
+  try {
+    const response = await fetch(API_BASE + '/clients' + path, {
+      method: body === undefined ? 'GET' : 'POST',
+      headers: body === undefined ? { Accept: 'application/json' } : { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      redirect: 'error', cache: 'no-store', signal: controller.signal,
+    })
+    const result = await response.json()
+    if (!response.ok || !isObj(result) || result.error || result.ok === false) {
+      throw Object.assign(new Error(), { code: result?.code })
+    }
+    return result
+  } catch (error) {
+    // Never echo server responses, URLs or input from an authorization flow.
+    const message = error.name === 'AbortError' ? '账号服务响应超时，请刷新后重试。'
+      : '无法完成请求，请检查 DSH 账号服务。'
+    throw Object.assign(new Error(message), { code: error.code })
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+function ClientQuota({ quota }) {
+  const windows = new Map()
+  if (isObj(quota.fiveHour)) windows.set('five_hour', quota.fiveHour)
+  if (isObj(quota.weekly)) windows.set('weekly', quota.weekly)
+  for (const item of arr(quota.windows)) {
+    const id = str(item.id || item.name || item.model || item.kind)
+    if (id) windows.set(id === 'seven_day' ? 'weekly' : id, item)
+  }
+  const balance = obj(quota.balance)
+  const extra = obj(quota.extraUsage)
+  const credit = balance.unlimited ? '不限量' : Number.isFinite(balance.amount)
+    ? fmtCredits(balance.amount) + (balance.unit === 'credits' ? ' 积分' : str(balance.unit)) : ''
+  return h(React.Fragment, null,
+    h('div', { className: 'wbx-row wbx-muted' },
+      quota.plan ? h('span', null, str(quota.plan)) : null,
+      credit ? h('span', null, '余额 ' + credit) : null,
+      quota.checkedAt ? h('span', null, '更新于 ' + fmtIso(quota.checkedAt)) : '尚未查询配额'),
+    quota.status === 'error' ? h(Notice, { tone: 'warn' }, obj(quota.error).code === 'AUTH_REQUIRED'
+      ? '授权已过期，请重新接入客户端。' : '配额查询失败，请稍后重试。') : null,
+    extra.enabled && extra.unit === 'cents' && Number.isFinite(extra.used) ? h('div', { className: 'wbx-row' },
+      h('span', null, '本月额外用量'),
+      h('span', null, '已用 ' + fmtCredits(extra.used) + ' 美分'),
+      Number.isFinite(extra.limit) ? h('span', { className: 'wbx-muted' }, '上限 ' + fmtCredits(extra.limit) + ' 美分') : null) : null,
+    Array.from(windows, ([id, item]) => {
+      const name = Object.hasOwn(CLIENT_QUOTA_WINDOWS, id) ? CLIENT_QUOTA_WINDOWS[id] : str(item.model || item.name || id)
+      const left = Number.isFinite(item.remainingPercent) ? item.remainingPercent
+        : Number.isFinite(item.usedPercent) ? 100 - item.usedPercent : null
+      const amount = Number.isFinite(item.remainingAmount)
+        ? fmtCredits(item.remainingAmount) + (item.unit ? ' ' + item.unit : '') : ''
+      return h('div', { key: id, className: 'wbx-row' },
+        h('span', null, name),
+        left === null ? h('span', { className: 'wbx-muted' }, amount ? '剩余 ' + amount : '暂无额度数据')
+          : h(React.Fragment, null,
+              h(RatioBar, { ratio: left / 100, tone: left < 10 ? 'warn' : 'ok' }),
+              h('span', null, '剩余 ' + fmtCredits(left) + '%' + (amount ? ' · ' + amount : ''))),
+        item.resetsAt ? h('span', { className: 'wbx-muted' }, fmtIso(item.resetsAt) + ' 重置') : null)
+    }))
+}
+
+function LocalClientForm({ provider, onImport, onClose, busy }) {
+  const isApi = provider === 'api'
+  const [baseUrl, setBaseUrl] = useState('')
+  const [format, setFormat] = useState('openai-chat')
+  const [apiKey, setApiKey] = useState('')
+  const [label, setLabel] = useState('')
+  const [modelText, setModelText] = useState('')
+  const [error, setError] = useState('')
+  const name = LOCAL_CLIENTS[provider]
+  const protocol = CLIENT_API_FORMATS.find(option => option.value === format)
+  function submit() {
+    const input = { provider }
+    if (isApi) {
+      const url = baseUrl.trim()
+      let parsed
+      try { parsed = new URL(url) } catch { /* show the same validation error below */ }
+      if (!parsed || !['http:', 'https:'].includes(parsed.protocol) || url.length > 2048 ||
+        parsed.username || parsed.password || /[?#\x00-\x1f\x7f]/.test(url)) {
+        setError('请填写 HTTP 或 HTTPS 基础地址，去掉用户名、密码、查询参数和片段。')
+        return
+      }
+      if (!apiKey.trim() || apiKey.trim().length > 32768 || /[\x00-\x1f\x7f]/.test(apiKey.trim())) {
+        setError('请填写有效的 API 密钥。')
+        return
+      }
+      input.baseUrl = url
+      input.format = format
+      input.credentials = { apiKey: apiKey.trim() }
+    }
+    const models = [...new Set(modelText.split(/[\s,，]+/).filter(Boolean))]
+    if (!models.length || models.length > 200 || models.some(id =>
+      id.length > 240 || !/^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$/.test(id) || id.startsWith('subscription:'))) {
+      setError('请填写 1 至 200 个有效的上游模型 ID。')
+      return
+    }
+    setError('')
+    if (label.trim()) input.label = label.trim()
+    onImport({ ...input, models })
+  }
+  return h(Card, { title: '接入 ' + name, sub: isApi ? '密钥将保存在本机。' : '确认后将在本机保存登录凭据副本。' },
+    h('div', { className: 'wbx-grid' },
+      isApi ? h(Field, { label: 'API 基础地址', type: 'url', placeholder: 'https://api.example.com/v1',
+        value: baseUrl, disabled: busy, onChange: setBaseUrl, hint: '请求时自动追加 ' + protocol.path }) : null,
+      isApi ? h(SelectField, { label: '接口协议', value: format, options: CLIENT_API_FORMATS,
+        disabled: busy, onChange: setFormat }) : null,
+      isApi ? h(Field, { label: 'API 密钥', type: 'password', value: apiKey, disabled: busy, onChange: setApiKey }) : null,
+      h(Field, { label: '账号备注（可选）', value: label, disabled: busy, onChange: value => setLabel(value.slice(0, 120)) }),
+      h(Field, { label: '上游模型 ID', className: isApi ? 'wbx-form-wide' : '', placeholder: '多个 ID 以逗号或空格分隔',
+        value: modelText, disabled: busy, onChange: setModelText })),
+    error ? h(Notice, { tone: 'bad' }, h('span', { role: 'alert' }, error)) : null,
+    h('div', { className: 'wbx-row' },
+      h(Btn, { variant: 'primary', onClick: submit, busy, busyLabel: '正在接入' }, '确认接入'),
+      h(Btn, { disabled: busy, onClick: onClose }, '取消')))
+}
+
+function SubscriptionClients({ provider, title }) {
+  const isApi = provider === 'api'
+  const [accounts, setAccounts] = useState(null)
+  const [candidates, setCandidates] = useState(null)
+  const [editing, setEditing] = useState(false)
+  const [busy, setBusy] = useState('')
+  const [error, setError] = useState('')
+  const inFlight = useRef(false)
+  const disabled = !!busy || editing
+  const enabled = arr(accounts).filter(account => account.enabled !== false)
+
+  async function request(action, body) {
+    if (inFlight.current) return
+    inFlight.current = true
+    setBusy(body?.id ? action + ':' + body.id : action || 'list')
+    setError('')
+    setCandidates(null)
+    try {
+      const path = '/subscriptions' + (action ? '/' + action : '') + (action === 'discover' ? '?provider=' + encodeURIComponent(provider) : '')
+      const result = await clientAccountRequest(path, body, action === 'quota' ? 120000 : 15000)
+      const rows = result.accounts ?? result.candidates
+      if (!Array.isArray(rows)) throw new Error('无法读取客户端账号。')
+      if (action === 'discover') {
+        const found = rows.some(row => row?.provider === provider)
+        setCandidates(found)
+        setEditing(found)
+      } else {
+        setAccounts(rows.filter(row => row?.id && row.provider === provider))
+        if (action === 'import-local' || action === 'import') setEditing(false)
+      }
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setBusy('')
+      inFlight.current = false
+    }
+  }
+
+  useEffect(() => { void request('') }, [])
+  return h('div', { className: 'wbx-stack' },
+    h('div', { className: 'wbx-overview-bar' },
+      h('strong', null, title),
+      h(Btn, { className: 'wbx-row-end', mini: true, onClick: () => request(''), disabled, busy: busy === 'list' }, '刷新'),
+      isApi ? h(Btn, { mini: true, variant: 'primary', disabled: !accounts || disabled, onClick: () => {
+        setError('')
+        setEditing(true)
+      } }, '添加 API 账号')
+        : h(Btn, { mini: true, variant: 'primary', onClick: () => request('discover'), disabled: !accounts || disabled,
+          busy: busy === 'discover', busyLabel: '正在检测' }, '检测本机登录')),
+    accounts?.length ? h('div', { className: 'wbx-stats wbx-trio' },
+      h(Stat, { label: '账号总数', value: accounts.length }),
+      h(Stat, { label: '已启用', value: enabled.length, tone: enabled.length ? 'ok' : 'idle' }),
+      h(Stat, { label: '启用模型', value: enabled.reduce((sum, row) => sum + arr(row.models).length, 0) })) : null,
+    error ? h(Notice, { tone: 'bad' }, h('span', { role: 'alert' }, error)) : null,
+    editing ? h(LocalClientForm, { provider, busy: !!busy, onClose: () => {
+      setEditing(false)
+      setError('')
+      setCandidates(null)
+    }, onImport: body => request(isApi ? 'import' : 'import-local', body) }) : null,
+    candidates === false ? h(Empty, null, '请先登录本机 ' + title + ' 客户端，再重新检测。') : null,
+    accounts === null && !error ? h(Skeleton, null) : null,
+    accounts?.length === 0 && candidates === null && !editing ? h(Empty, null,
+      isApi ? '暂无已接入的 API 账号。' : '暂无已接入的 ' + title + ' 账号。') : null,
+    arr(accounts).map(account => {
+      const name = account.label && account.label !== provider ? str(account.label) : title
+      const protocol = CLIENT_API_FORMATS.find(item => item.value === account.format)
+      const active = account.enabled !== false
+      const models = arr(account.models).map(model => typeof model === 'string' ? model : model?.id).filter(Boolean)
+      return h(Card, {
+        key: account.id, title: h('span', { className: 'wbx-acct-name' }, name),
+        sub: 'ID · ' + account.id.slice(-6),
+        side: h(React.Fragment, null,
+          h(Chip, { tone: active ? 'ok' : 'idle' }, active ? '已启用' : '已停用'),
+          h(Switch, { label: '启用 ' + name, checked: active, disabled,
+            onChange: enabled => request('enabled', { id: account.id, enabled }) }),
+          !isApi ? h(Btn, { mini: true, disabled, busy: busy === 'quota:' + account.id, busyLabel: '查询中',
+            onClick: () => request('quota', { id: account.id }) }, '刷新配额') : null,
+          h(Btn, { mini: true, variant: 'danger', disabled, busy: busy === 'remove:' + account.id, onClick: () => {
+            const target = name + ' · ' + account.id.slice(-6)
+            const copy = isApi ? '本机保存的 API 密钥' : '中枢保存的登录凭据副本'
+            if (window.confirm('确认移除「' + target + '」及' + copy + '？')) request('remove', { id: account.id })
+          } }, '移除')),
+      },
+        isApi ? h('div', { className: 'wbx-row' },
+          h(Chip, { tone: 'accent' }, protocol?.label || str(account.format)),
+          h('span', { className: 'wbx-muted wbx-account-summary-line' }, str(account.baseUrl)))
+          : h(ClientQuota, { quota: obj(account.quota) }),
+        models.length ? h('div', { className: 'wbx-row' },
+          models.map(id => h(Chip, { key: id, title: id }, id))) : h('p', { className: 'wbx-muted' }, '暂无模型'))
+    }))
+}
+
+    // ===== src/client/07h-github.js =====
+// Only translate known server codes. Transport messages can contain account data.
+const GITHUB_ISSUES = {
+  EAC_LANE_UNAVAILABLE: '当前 DSH 环境未提供 GitHub 授权通道。',
+  EAC_BINDING_UNCONFIRMED: '网关未确认授权请求，请稍后重新登录。',
+  EAC_EGRESS_INACTIVE: '订阅代理中继未运行，无法通过当前出口连接授权网关。',
+  EAC_EGRESS_INVALID: '无法读取代理设置，请检查代理地址。',
+  EAC_EGRESS_AUTH_REQUIRED: '代理需要登录，请检查代理授权。',
+  EAC_EGRESS_UNRESPONSIVE: '代理暂无响应，请检查代理连接。',
+  EAC_GATEWAY_UNREACHABLE: '无法连接授权网关，请检查网络连接。',
+  EAC_GATEWAY_TIMEOUT: '授权网关响应超时，请稍后重试。',
+  EAC_GATEWAY_INVALID_RESPONSE: '授权网关返回的数据无效，请稍后重试。',
+  EAC_AUTH_PERSIST_FAILED: '无法在本机保存授权，请检查 DSH 数据目录的写入权限。',
+}
+
+function githubIssue(code) {
+  return Object.hasOwn(GITHUB_ISSUES, code) ? GITHUB_ISSUES[code] : ''
+}
+
+// The login attempt lives only in the open hub. Leaving the tab pauses polling,
+// and returning resumes the same attempt until the ten-minute deadline.
+function GitHubAccess({ attempt }) {
+  const status = useLoader(async () => {
+    const data = await clientAccountRequest('/eac/status')
+    if (typeof data.authorized !== 'boolean') throw new Error('无法读取 GitHub 授权状态。')
+    return data
+  }, [], 0)
+  const [pending, setPending] = useState(attempt.current)
+  const [busy, setBusy] = useState('')
+  const [notice, setNotice] = useState('')
+  const [diagnostics, setDiagnostics] = useState(null)
+  const changing = useRef(false)
+  const data = obj(status.data)
+  const authorized = data.authorized === true && !data.unverified
+  const canStart = data.available !== false && data.configured !== false
+  const label = !canStart ? '通道未配置' : data.unverified ? '待复查' : authorized ? '已授权' : '待授权'
+  const issue = notice || (!pending && !status.error && !status.loading && githubIssue(
+    diagnostics ? diagnostics.code : data.network?.code))
+  const gateway = { reachable: '可连接', unreachable: '无法连接', unconfigured: '未配置' }[diagnostics?.gateway]
+  const egress = diagnostics?.egress
+  const outlet = diagnostics?.gateway === 'unconfigured' ? '未检测' : egress?.mode === 'subscription' ? '订阅代理'
+    : ({ custom: '客户端代理', system: '系统代理', environment: '环境变量代理', direct: '直连' })[egress?.source]
+
+  function refresh() {
+    setDiagnostics(null)
+    setNotice('')
+    void status.reload()
+  }
+
+  function remember(next) {
+    attempt.current = next
+    setDiagnostics(null)
+    setPending(next)
+  }
+
+  useEffect(() => {
+    if (!pending || busy) return
+    let active = true
+    let timer
+    async function poll() {
+      if (!active || changing.current) return
+      if (Date.now() - pending.startedAt >= 600000) {
+        remember(null)
+        setNotice('授权已过期，请重新登录。')
+        return
+      }
+      try {
+        const result = await clientAccountRequest('/eac/login/poll?link=' + encodeURIComponent(pending.link), undefined, 22000)
+        if (!active || changing.current) return
+        if (result.status === 'ok' || result.status === 'expired') {
+          remember(null)
+          setNotice(result.status === 'expired' ? '授权已过期，请重新登录。' : '')
+          void status.reload()
+          return
+        }
+        setNotice(result.status === 'unstarred' ? '仓库尚未标星，请在授权页完成后重新检查。' : '')
+      } catch (err) {
+        if (!active || changing.current) return
+        if (['EAC_AUTH_EXPIRED', 'EAC_BAD_LINK', 'EAC_AUTH_REQUIRED', 'EAC_LOGIN_CANCELLED'].includes(err.code)) {
+          remember(null)
+          setNotice('本次授权已结束，请重新登录。')
+          return
+        }
+        setNotice((githubIssue(err.code) || '暂时无法确认授权。') + '正在重试。')
+      }
+      timer = setTimeout(poll, 2500)
+    }
+    timer = setTimeout(poll, 2500)
+    return () => { active = false; clearTimeout(timer) }
+  }, [pending, busy])
+
+  async function run(action) {
+    if (changing.current) return
+    if (action === 'logout' && !window.confirm('确认退出此设备上的 GitHub 授权？')) return
+    changing.current = true
+    setBusy(action)
+    setNotice('')
+    setDiagnostics(null)
+    try {
+      if (action === 'start') {
+        const result = await clientAccountRequest('/eac/login/start', {}, 30000)
+        const url = safeHubLink(result.url)
+        if (!url || !/^[\w-]{16,64}$/.test(result.link)) {
+          throw new Error('无效的授权链接。')
+        }
+        remember({ link: result.link, url, startedAt: Date.now() })
+      } else if (action === 'cancel') {
+        const result = await clientAccountRequest('/eac/login/cancel?link=' + encodeURIComponent(pending.link), {})
+        if (result.ok !== true && result.status !== 'ok') throw new Error()
+        remember(null)
+        void status.reload()
+      } else if (action === 'diagnostics') {
+        setDiagnostics(await clientAccountRequest('/eac/diagnostics', undefined, 22000))
+      } else if (action === 'logout') {
+        const result = await clientAccountRequest('/eac/logout', {})
+        if (result.ok !== true) throw new Error()
+        void status.reload()
+      }
+    } catch (error) {
+      setNotice(githubIssue(error.code) || (action === 'cancel'
+        ? '取消未确认，将继续检查授权状态。' : '操作失败，请检查账号服务和网络连接。'))
+    } finally {
+      changing.current = false
+      setBusy('')
+    }
+  }
+
+  return h('div', { className: 'wbx-stack' },
+    h(Card, {
+      title: 'GitHub · EAC',
+      side: h(Btn, { mini: true, busy: status.loading, disabled: !!busy || !!pending, onClick: refresh }, '刷新'),
+    },
+      status.error ? h(Notice, { tone: 'warn' }, status.error) : null,
+      !status.data && status.loading ? h(Skeleton, null) : null,
+      status.data && !status.error ? h('div', { className: 'wbx-row' },
+        h(Pill, { tone: authorized ? 'ok' : 'warn' }, label),
+        data.login ? h('strong', null, '@' + str(data.login)) : null,
+        data.repo ? h('span', { className: 'wbx-muted' }, str(data.repo)) : null,
+        data.local && typeof data.starred === 'boolean' ? h(Chip, null, data.starred ? '已标星' : '未标星') : null,
+        data.checkedAt ? h('span', { className: 'wbx-muted' }, '检查于 ' + fmtTime(data.checkedAt, { seconds: false })) : null) : null,
+      issue ? h(Notice, { tone: 'warn' }, issue) : null,
+      pending ? h('div', { className: 'wbx-row' },
+        h('span', { role: 'status' }, '等待 GitHub 授权'),
+        h('a', { className: 'wbx-update-link', href: pending.url, target: '_blank', rel: 'noopener noreferrer' }, '打开授权页'),
+        h(Btn, { onClick: () => run('cancel'), busy: !!busy }, '取消登录'))
+        : status.data && !status.error && h('div', { className: 'wbx-row' },
+          canStart && !authorized ? h(Btn, { variant: 'primary', disabled: !!busy || status.loading, busy: busy === 'start', onClick: () => run('start') }, '使用 GitHub 登录') : null,
+          h(Btn, { disabled: !!busy || status.loading, busy: busy === 'diagnostics', onClick: () => run('diagnostics') }, '网络诊断'),
+          data.local ? h(Btn, { variant: 'quiet', disabled: !!busy || status.loading, onClick: () => run('logout') }, '退出授权') : null)),
+    diagnostics ? h(Card, { title: '网络诊断' },
+      h(KV, { k: '网关', v: gateway || '未知' }),
+      h(KV, { k: '网络出口', v: outlet || '未知' }),
+      diagnostics.checkedAt ? h(KV, { k: '诊断时间', v: fmtTime(diagnostics.checkedAt, { seconds: true }) }) : null) : null)
+}
+
     // ===== src/client/08-shell.js =====
 // ---------------------------------------------------------------------------
 // Panel shell — header, tab strip, and the connect gate that stands in for the
 // modules until the gateway answers with a panel session.
 // ---------------------------------------------------------------------------
 
-const TABS = [
+const HUB_TITLE = '汇流中枢'
+const WORKBUDDY_TABS = [
   { id: 'overview', label: '总览' },
   { id: 'gateway', label: '网关' },
   { id: 'accounts', label: '账号' },
@@ -8225,6 +11171,102 @@ const TABS = [
   { id: 'logs', label: '日志' },
   { id: 'update', label: '更新' },
 ]
+
+const HUB_SERVICES = {
+  workbuddy: { label: 'WorkBuddy', tabs: WORKBUDDY_TABS },
+  codearts: {
+    label: 'CodeArts',
+    tabs: [
+      { id: 'overview', label: '总览' },
+      { id: 'accounts', label: '账号' },
+      { id: 'models', label: '模型' },
+      { id: 'usage', label: '用量' },
+      { id: 'automation', label: '自动化' },
+      { id: 'update', label: '更新' },
+      { id: 'diagnostics', label: '诊断' },
+      { id: 'about', label: '关于' },
+    ],
+  },
+  codex: { label: 'Codex / ChatGPT', tabs: [{ id: 'clients', label: '本机客户端' }] },
+  claude: { label: 'Claude', tabs: [{ id: 'clients', label: '本机客户端' }] },
+  api: { label: 'API 账号', tabs: [{ id: 'clients', label: '账号' }] },
+  github: { label: 'GitHub · EAC', tabs: [{ id: 'github', label: 'GitHub 授权' }] },
+}
+
+for (const channel of CHANNEL_ACCOUNT_PROVIDERS) {
+  HUB_SERVICES[channel.id] = { label: channel.name, channel, tabs: channelTabs(channel) }
+}
+
+function ChannelPicker({ source, onSelect, directory }) {
+  const [open, setOpen] = useState(false)
+  const box = useRef(null)
+  const toggle = useRef(null)
+  const current = useRef(null)
+  const counts = id => num(directory.data?.[id]?.accounts?.total)
+  const connected = CHANNEL_ACCOUNT_PROVIDERS.map(channel => channel.id).filter(id => counts(id) > 0)
+  const shortcuts = ['workbuddy', 'codearts', ...connected.slice(0, 3)]
+  if (!shortcuts.includes(source)) {
+    if (shortcuts.length === 5) shortcuts.pop()
+    shortcuts.push(source)
+  }
+  const others = Object.keys(HUB_SERVICES).filter(id => !shortcuts.includes(id))
+  others.sort((a, b) => counts(b) - counts(a))
+
+  useEffect(() => {
+    current.current?.scrollIntoView?.({ inline: 'nearest', block: 'nearest' })
+  }, [source])
+  useEffect(() => {
+    if (!open) return
+    const dismiss = event => {
+      if (!box.current?.contains(event.target)) setOpen(false)
+    }
+    document.addEventListener('pointerdown', dismiss)
+    document.addEventListener('focusin', dismiss)
+    return () => {
+      document.removeEventListener('pointerdown', dismiss)
+      document.removeEventListener('focusin', dismiss)
+    }
+  }, [open])
+  function pick(id) {
+    if (open) toggle.current?.focus()
+    setOpen(false)
+    onSelect(id)
+  }
+  function option(id, shortcut) {
+    const service = HUB_SERVICES[id]
+    return h('button', {
+      key: id, type: 'button', className: shortcut ? 'wbx-source' : 'wbx-channel-option',
+      ref: source === id ? current : null, 'data-source': id, 'aria-pressed': source === id,
+      onClick: () => pick(id),
+    }, service.label, !shortcut && counts(id) ? h(Chip, { tone: 'ok' }, counts(id) + ' 个账号') : null)
+  }
+  return h('div', { className: 'wbx-picker', ref: box, role: 'group', 'aria-label': '切换渠道',
+    onKeyDown: event => {
+      if (event.key === 'Escape' && open) { setOpen(false); toggle.current?.focus() }
+    } },
+    h('div', { className: 'wbx-sources' }, shortcuts.map(id => option(id, true))),
+    h('button', { type: 'button', ref: toggle, className: 'wbx-more', 'aria-expanded': open,
+      onClick: () => {
+        if (!open) void directory.reload()
+        setOpen(!open)
+      } }, '更多渠道', h('span', { 'aria-hidden': true })),
+    open ? h('div', { className: 'wbx-channel-options', role: 'group', 'aria-label': '更多渠道' },
+      others.map(id => option(id, false))) : null)
+}
+
+function navigateHubTabs(event) {
+  const { key, currentTarget } = event
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(key)) return
+  const tabs = Array.from(currentTarget.querySelectorAll('[role="tab"]:enabled'))
+  const current = tabs.indexOf(event.target)
+  if (current === -1) return
+  event.preventDefault()
+  let next = (current + (key === 'ArrowLeft' ? -1 : 1) + tabs.length) % tabs.length
+  if (key === 'Home') next = 0
+  if (key === 'End') next = tabs.length - 1
+  tabs[next].focus()
+  tabs[next].click()
+}
 
 /** Shown while the gateway is unreachable or the panel password is wrong. */
 function ConnectGate(props) {
@@ -8304,15 +11346,26 @@ function detectTheme() {
   return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
 }
 
-function HubPanel(props) {
-  const p = props || {}
-  const [tab, setTab] = React.useState('overview')
+function HubPanel({ ctx }) {
+  const [source, setSource] = React.useState('workbuddy')
+  const githubAttempt = useRef(null)
+  const channelAttempts = useRef(new Map())
+  const directory = useChannelDirectory(ctx)
+  const [selectedTabs, setSelectedTabs] = React.useState({})
+  const service = HUB_SERVICES[source]
+  const tab = selectedTabs[source] || service.tabs[0].id
+  const setTab = id => setSelectedTabs(previous => ({ ...previous, [source]: id }))
+  const isWorkBuddy = source === 'workbuddy'
   const [theme, setTheme] = React.useState(() => detectTheme())
   const [configVersion, setConfigVersion] = React.useState(0)
   /** '' means "follow the gateway's default exit". Shared with 网关. */
   const [realmView, setRealmView] = React.useState('')
 
-  const status = useLoader(fetchStatus, [configVersion], 20000)
+  const status = useLoader(fetchStatus, [configVersion], 20000, isWorkBuddy)
+  const bodyRef = React.useRef(null)
+  React.useEffect(() => {
+    if (bodyRef.current) bodyRef.current.scrollTop = 0
+  }, [source, tab])
 
   // Follow the host theme: a token change (theme switch) or an OS scheme change
   // must re-resolve, otherwise a dark GUI would keep the light palette.
@@ -8362,15 +11415,29 @@ function HubPanel(props) {
   // 设置 stays reachable while the gateway is offline or logged out: it owns the
   // gateway URL, the launch directory and the password, which are exactly the
   // things a user needs in order to fix an unreachable gateway.
-  if (tab === 'settings') {
+  if (source === 'codearts') {
+    body = h(CodeArtsModule, { tab, onOpenTab: setTab })
+  } else if (tab === 'clients') {
+    body = h(SubscriptionClients, { key: source, provider: source, title: service.label })
+  } else if (source === 'github') {
+    body = h(GitHubAccess, { attempt: githubAttempt })
+  } else if (service.channel) {
+    if (!directory.transport) body = h(Empty, null, '等待 DSH 渠道服务连接…')
+    else body = h(ChannelWorkspace, {
+      key: source, channel: service.channel, tab, directory,
+      attempts: channelAttempts, onOpenTab: setTab,
+    })
+  } else if (tab === 'settings') {
     body = h(SettingsModule, shared)
   } else if (tab === 'update') {
     // 更新 also stays reachable without a panel session: release discovery is the
     // plugin's own route, and "the gateway is down, is there a newer build that
     // fixes it?" is a question the user asks precisely then.
     body = h(UpdatesModule, shared)
+  } else if (status.loading && !status.data) {
+    body = h(Skeleton, null)
   } else if (!ready) {
-    body = h(ConnectGate, { status: statusData, onConnected: () => { void status.reload(); setConfigVersion(v => v + 1) } })
+    body = h(ConnectGate, { status: statusData, onConnected: status.reload })
   } else if (tab === 'overview') {
     body = h(OverviewModule, { ...shared, config })
   } else if (tab === 'gateway') {
@@ -8391,15 +11458,15 @@ function HubPanel(props) {
   return h('div', { className: 'wbx-page', 'data-wbx-theme': theme },
     h(Style, null),
     h('div', { className: 'wbx-head' },
-      h('div', { className: 'wbx-head-mark' }, h(HubMark, { size: 20 })),
-      h('div', { className: 'wbx-head-text' },
-        h('h1', { className: 'wbx-head-title' }, 'WorkBuddy 中枢'),
-        h('p', { className: 'wbx-head-sub' },
-          '本机 workbuddy2api-hub 网关的控制台：总览、网关、账号、用量、自动化、设置与日志。'),
-      ),
-      h('div', { className: 'wbx-head-side' },
-        h(Pill, { tone: gateway.reachable ? (gateway.authenticated ? 'ok' : 'warn') : 'bad' },
-          gateway.reachable ? (gateway.authenticated ? '在线' : '未登录') : '离线'),
+      h('div', { className: 'wbx-brand' },
+        h('div', { className: 'wbx-head-mark' }, h(HubMark, { size: 24 })),
+        h('h1', { className: 'wbx-head-title' }, HUB_TITLE)),
+      h(ChannelPicker, { source, onSelect: setSource, directory }),
+      isWorkBuddy ? h('div', { className: 'wbx-head-side' },
+        status.loading && !status.data
+          ? h(Pill, { tone: 'idle' }, '连接中')
+          : h(Pill, { tone: gateway.reachable ? (gateway.authenticated ? 'ok' : 'warn') : 'bad' },
+              gateway.reachable ? (gateway.authenticated ? '在线' : '未登录') : '离线'),
         realmText ? h(Chip, null, realmText) : null,
         accountText ? h(Chip, null, accountText) : null,
         // A release the user may want is worth one chip in the header; the 更新 tab
@@ -8415,26 +11482,27 @@ function HubPanel(props) {
             }, `可更新 ${updatePending} →`)
           : null,
         h(Btn, { mini: true, variant: 'quiet', busy: status.loading, onClick: () => status.reload() }, '刷新'),
-      ),
+      ) : null,
     ),
-    h('div', { className: 'wbx-tabs', role: 'tablist' },
-      TABS.map(item => h('button', {
+    h('div', { key: source, className: 'wbx-tabs', role: 'tablist', 'aria-label': service.label, onKeyDown: navigateHubTabs },
+      service.tabs.map(item => h('button', {
         key: item.id,
         type: 'button',
         role: 'tab',
+        tabIndex: tab === item.id ? 0 : -1,
         className: 'wbx-tab',
         'data-active': tab === item.id ? 'true' : 'false',
         'aria-selected': tab === item.id ? 'true' : 'false',
-        disabled: !ready && item.id !== 'settings' && item.id !== 'overview' && item.id !== 'update',
+        disabled: isWorkBuddy && !ready && item.id !== tab && item.id !== 'settings' && item.id !== 'overview' && item.id !== 'update',
         onClick: () => setTab(item.id),
       }, item.label))),
-    h('div', { className: 'wbx-body' }, body),
+    h('div', { className: 'wbx-body', ref: bodyRef, role: 'tabpanel', 'aria-label': service.tabs.find(item => item.id === tab)?.label }, body),
   )
 }
 
 // ---------------------------------------------------------------------------
 // Sidebar entry icon — drawn with currentColor so it follows the host theme.
-// A hub: one node feeding three downstream lanes.
+// Three streams converge around the open centre of the mark.
 // ---------------------------------------------------------------------------
 function HubMark(props) {
   const size = num(props && props.size) || 18
@@ -8447,11 +11515,13 @@ function HubMark(props) {
     'aria-hidden': true,
     focusable: false,
   },
-    h('circle', { cx: 5.5, cy: 12, r: 2.4, fill: 'currentColor', opacity: 0.95 }),
-    h('path', { d: 'M7.9 12h3.4M11.3 12l4.4-4.6M11.3 12l4.4 4.6M11.3 12h4.6', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round' }),
-    h('circle', { cx: 18.2, cy: 6.4, r: 1.9, fill: 'currentColor', opacity: 0.8 }),
-    h('circle', { cx: 18.2, cy: 12, r: 1.9, fill: 'currentColor', opacity: 0.95 }),
-    h('circle', { cx: 18.2, cy: 17.6, r: 1.9, fill: 'currentColor', opacity: 0.8 }),
+    [0, 120, 240].map((angle, index) => h('path', {
+      key: angle,
+      transform: 'rotate(' + angle + ' 12 12)',
+      d: 'M16.4 2.6C10.7 2.2 6.8 5.6 7.9 11.4C8.1 8.8 10.5 7 13.6 7C16.4 7 18.1 5.1 17.7 3.8Q17.5 2.8 16.4 2.6Z',
+      fill: 'currentColor', opacity: [1, 0.85, 0.7][index],
+    })),
+    h('circle', { cx: 12, cy: 12, r: 2.15, fill: 'currentColor' }),
   )
 }
 
@@ -8459,7 +11529,7 @@ function HubMark(props) {
 function SidebarEntry(props) {
   const p = props || {}
   return h('span', {
-    title: p.label || 'WorkBuddy 中枢',
+    title: p.label || HUB_TITLE,
     style: { display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: '100%', height: '100%' },
   }, h(HubMark, { size: num(p.size) || 18 }))
 }
@@ -8475,13 +11545,14 @@ return {
   apply(ctx) {
     // One rail icon whose id also addresses the central panel below.
     ctx.slots.inject('sidebar.panellist', () => ctx.slots.register(
-      { name: 'sidebar.panellist', id: PLUGIN_ID, order: 28, label: 'WorkBuddy 中枢' },
+      { name: 'sidebar.panellist', id: PLUGIN_ID, order: 28, label: HUB_TITLE },
       SidebarEntry,
     ))
     ctx.slots.inject('main', () => ctx.slots.register(
       { name: 'main', key: PLUGIN_ID },
-      HubPanel,
+      () => h(HubPanel, { ctx }),
     ))
+    registerCodeArtsComposer(ctx)
   },
 }
 

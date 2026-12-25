@@ -169,17 +169,15 @@ check(/id: 'update', label: '更新'/.test(shell), "08-shell.js: the 更新 tab 
 check(/body = h\(UpdatesModule/.test(shell), '08-shell.js: the 更新 tab renders no module')
 check(/item\.id !== 'update'/.test(shell),
   '08-shell.js: 更新 must stay reachable while the gateway is offline — that is when the question matters most')
-// The CodeArts page was dropped deliberately; a stray tab or module reference would
-// resurrect it as a blank panel.
-check(!/CodeArtsModule|id: 'codearts'/.test(shell), '08-shell.js: the CodeArts page must stay removed')
-check(!fs.existsSync(path.join(root, 'src', 'client', '06b-codearts.js')),
-  '06b-codearts.js: the CodeArts module must stay removed')
+// The CodeArts provider is independent of the WorkBuddy gateway session.
+check(shell.includes('h(CodeArtsModule,') && shell.indexOf('h(CodeArtsModule,') < shell.indexOf('else if (!ready)'),
+  '08-shell.js: CodeArts must be reachable without a WorkBuddy session')
 
 // ---- 10. the module list the render check drives stays complete ------------
 {
   const renderCheck = read('scripts', 'render-check.mjs')
   check(renderCheck.includes("'UpdatesModule'"), 'render-check.mjs: UpdatesModule is not rendered')
-  check(!renderCheck.includes('CodeArtsModule'), 'render-check.mjs: CodeArtsModule must stay removed')
+  check(read('scripts', 'check.mjs').includes('unified-panel.mjs'), 'check.mjs: missing service navigation checks')
 }
 
 // ---- 11. one authoritative answer about version state ----------------------

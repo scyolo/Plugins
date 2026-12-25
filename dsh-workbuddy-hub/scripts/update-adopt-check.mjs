@@ -1,16 +1,12 @@
 // Guard for the 更新 page's 采纳建议 table.
 //
-// The user's rule is simple and must not regress: when they click 更新, anything
-// about CodeArts is skipped, and the rest may be adopted. That rule is easy to
-// break silently, because the table is generated from the gateway's changelog —
-// a new release that words a CodeArts note differently, or a matcher reordered,
-// would quietly start recommending CodeArts work the panel no longer has a page
-// for.
+// The WorkBuddy changelog covers its own CodeArts exit. The DSH CodeArts
+// provider has its own update feed, independent of the gateway.
 //
 // So this checks, against the live gateway's real release list:
 //   1. classifyUpgrade covers the whole jump (current → newest), not one release;
 //   2. every note mentioning CodeArts is `skip`;
-//   3. the panel has no CodeArts page (the reason a CodeArts note is skipped);
+//   3. CodeArts has a separate source in the shell;
 //   4. the skip list is non-trivial (media/MCP/agents are also outside coverage);
 //   5. nothing is dropped — every bullet becomes a row.
 //
@@ -27,11 +23,10 @@ const source = fs.readFileSync(path.join(root, 'src', 'client', '07a-updates.js'
 const problems = []
 const check = (ok, message) => { if (!ok) problems.push(message) }
 
-// ---- 1. static: no CodeArts page, and the classifier exists --------------
-check(!fs.existsSync(path.join(root, 'src', 'client', '06b-codearts.js')),
-  '06b-codearts.js exists again — a CodeArts page would make "skip CodeArts" wrong')
-check(!/CodeArtsModule/.test(fs.readFileSync(path.join(root, 'src', 'client', '08-shell.js'), 'utf8')),
-  '08-shell.js still references CodeArtsModule')
+// ---- 1. static: separate sources and gateway classifier ------------------
+const shell = fs.readFileSync(path.join(root, 'src', 'client', '08-shell.js'), 'utf8')
+check(shell.includes("source === 'codearts'") && shell.includes('h(CodeArtsModule,'),
+  '08-shell.js: CodeArts must use its independent DSH service')
 check(/function classifyUpgrade\(/.test(source), '07a-updates.js: classifyUpgrade() is missing')
 check(/verdict: 'skip', re: \/CodeArts\|codearts\/i/.test(source),
   '07a-updates.js: CodeArts must be the first skip matcher')

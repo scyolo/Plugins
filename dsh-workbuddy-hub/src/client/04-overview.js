@@ -302,7 +302,7 @@ function OverviewModule(props) {
       'data-selected': selected ? 'true' : 'false',
       'aria-pressed': selected ? 'true' : 'false',
       title: selected ? '当前视图与默认出口' : `切换默认出口到${realmShort(realm)}并查看其请求`,
-      busy: busy === `切换出口 ${realm}`,
+      'aria-busy': busy === `切换出口 ${realm}`,
       onClick: () => selectRealm(realm),
     },
       h('div', { className: 'wbx-realm-head' },

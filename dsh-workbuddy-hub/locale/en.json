@@ -1,14 +1,14 @@
 {
   "meta": {
-    "title": "WorkBuddy hub",
-    "description": "A left-sidebar console for the local workbuddy2api-hub gateway, in eight modules: Overview (gateway health and version, credit balance, today's usage, scheduler, outbound TLS), Gateway (model catalog with live multipliers, model selection, outbound TLS fingerprint, pricing service, model aliases, proxy exit slots), Accounts (the multi-account pool with realm/state/pool/error filters, bulk enable/disable/test/refresh-credits, credential and expiring-credit state, and per-account test and check-in), Usage (token and credit totals, 24-hour distribution, per-account aggregation, a filterable request list, latency percentiles and credit-per-token trend), Automation (scheduler toggle and manual run, bulk check-in and daily task runs, growth-task progress with per-account check-in streaks), Settings (plugin connection and gateway process start/stop, update repository, the gateway's statistics timezone and model-alias switch, API key creation, editing, deletion, reveal and copy), Logs (level and keyword search, auto refresh, export and clear), and Updates (release discovery against niyouqianma/workbuddy2api-hub: version comparison, release notes, background-check switch, install and rollback through the gateway's own update chain, data-backup export, and the manual update steps). The panel password stays in the local DSH Host, which exchanges it for a gateway session token, so browser scripts never see it. The gateway runs as its own process and this plugin proxies only its management API, never the OpenAI data plane (/v1/chat and friends).",
+    "title": "Confluence Hub",
+    "description": "Manage the WorkBuddy gateway, CodeArts and individual model channels from the DSH sidebar. Each channel has its own accounts, model catalog and quota view, backed by existing DSH services.",
     "detail": "docs/DETAIL.md"
   },
   "nav": {
-    "workbuddy": "WorkBuddy hub"
+    "workbuddy": "Confluence Hub"
   },
   "panel": {
-    "title": "WorkBuddy hub",
-    "subtitle": "Console for the local workbuddy2api-hub gateway"
+    "title": "Confluence Hub",
+    "subtitle": "Gateway, channel accounts, models and usage"
   }
 }

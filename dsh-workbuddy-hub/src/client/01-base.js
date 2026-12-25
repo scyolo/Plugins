@@ -8,6 +8,13 @@ function arr(v) { return Array.isArray(v) ? v : [] }
 function num(v) { const n = Number(v); return Number.isFinite(n) ? n : 0 }
 function str(v) { return v === null || v === undefined ? '' : String(v) }
 function bool(v) { return v === true }
+function safeHubLink(value) {
+  try {
+    const url = new URL(value)
+    if (['https:', 'http:'].includes(url.protocol) && !url.username && !url.password) return url.href
+  } catch { /* Malformed links stay out of the page. */ }
+  return ''
+}
 function cx() {
   let out = ''
   for (let i = 0; i < arguments.length; i += 1) {

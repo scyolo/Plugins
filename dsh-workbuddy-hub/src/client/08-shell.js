@@ -3,7 +3,8 @@
 // modules until the gateway answers with a panel session.
 // ---------------------------------------------------------------------------
 
-const TABS = [
+const HUB_TITLE = '汇流中枢'
+const WORKBUDDY_TABS = [
   { id: 'overview', label: '总览' },
   { id: 'gateway', label: '网关' },
   { id: 'accounts', label: '账号' },
@@ -13,6 +14,102 @@ const TABS = [
   { id: 'logs', label: '日志' },
   { id: 'update', label: '更新' },
 ]
+
+const HUB_SERVICES = {
+  workbuddy: { label: 'WorkBuddy', tabs: WORKBUDDY_TABS },
+  codearts: {
+    label: 'CodeArts',
+    tabs: [
+      { id: 'overview', label: '总览' },
+      { id: 'accounts', label: '账号' },
+      { id: 'models', label: '模型' },
+      { id: 'usage', label: '用量' },
+      { id: 'automation', label: '自动化' },
+      { id: 'update', label: '更新' },
+      { id: 'diagnostics', label: '诊断' },
+      { id: 'about', label: '关于' },
+    ],
+  },
+  codex: { label: 'Codex / ChatGPT', tabs: [{ id: 'clients', label: '本机客户端' }] },
+  claude: { label: 'Claude', tabs: [{ id: 'clients', label: '本机客户端' }] },
+  api: { label: 'API 账号', tabs: [{ id: 'clients', label: '账号' }] },
+  github: { label: 'GitHub · EAC', tabs: [{ id: 'github', label: 'GitHub 授权' }] },
+}
+
+for (const channel of CHANNEL_ACCOUNT_PROVIDERS) {
+  HUB_SERVICES[channel.id] = { label: channel.name, channel, tabs: channelTabs(channel) }
+}
+
+function ChannelPicker({ source, onSelect, directory }) {
+  const [open, setOpen] = useState(false)
+  const box = useRef(null)
+  const toggle = useRef(null)
+  const current = useRef(null)
+  const counts = id => num(directory.data?.[id]?.accounts?.total)
+  const connected = CHANNEL_ACCOUNT_PROVIDERS.map(channel => channel.id).filter(id => counts(id) > 0)
+  const shortcuts = ['workbuddy', 'codearts', ...connected.slice(0, 3)]
+  if (!shortcuts.includes(source)) {
+    if (shortcuts.length === 5) shortcuts.pop()
+    shortcuts.push(source)
+  }
+  const others = Object.keys(HUB_SERVICES).filter(id => !shortcuts.includes(id))
+  others.sort((a, b) => counts(b) - counts(a))
+
+  useEffect(() => {
+    current.current?.scrollIntoView?.({ inline: 'nearest', block: 'nearest' })
+  }, [source])
+  useEffect(() => {
+    if (!open) return
+    const dismiss = event => {
+      if (!box.current?.contains(event.target)) setOpen(false)
+    }
+    document.addEventListener('pointerdown', dismiss)
+    document.addEventListener('focusin', dismiss)
+    return () => {
+      document.removeEventListener('pointerdown', dismiss)
+      document.removeEventListener('focusin', dismiss)
+    }
+  }, [open])
+  function pick(id) {
+    if (open) toggle.current?.focus()
+    setOpen(false)
+    onSelect(id)
+  }
+  function option(id, shortcut) {
+    const service = HUB_SERVICES[id]
+    return h('button', {
+      key: id, type: 'button', className: shortcut ? 'wbx-source' : 'wbx-channel-option',
+      ref: source === id ? current : null, 'data-source': id, 'aria-pressed': source === id,
+      onClick: () => pick(id),
+    }, service.label, !shortcut && counts(id) ? h(Chip, { tone: 'ok' }, counts(id) + ' 个账号') : null)
+  }
+  return h('div', { className: 'wbx-picker', ref: box, role: 'group', 'aria-label': '切换渠道',
+    onKeyDown: event => {
+      if (event.key === 'Escape' && open) { setOpen(false); toggle.current?.focus() }
+    } },
+    h('div', { className: 'wbx-sources' }, shortcuts.map(id => option(id, true))),
+    h('button', { type: 'button', ref: toggle, className: 'wbx-more', 'aria-expanded': open,
+      onClick: () => {
+        if (!open) void directory.reload()
+        setOpen(!open)
+      } }, '更多渠道', h('span', { 'aria-hidden': true })),
+    open ? h('div', { className: 'wbx-channel-options', role: 'group', 'aria-label': '更多渠道' },
+      others.map(id => option(id, false))) : null)
+}
+
+function navigateHubTabs(event) {
+  const { key, currentTarget } = event
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(key)) return
+  const tabs = Array.from(currentTarget.querySelectorAll('[role="tab"]:enabled'))
+  const current = tabs.indexOf(event.target)
+  if (current === -1) return
+  event.preventDefault()
+  let next = (current + (key === 'ArrowLeft' ? -1 : 1) + tabs.length) % tabs.length
+  if (key === 'Home') next = 0
+  if (key === 'End') next = tabs.length - 1
+  tabs[next].focus()
+  tabs[next].click()
+}
 
 /** Shown while the gateway is unreachable or the panel password is wrong. */
 function ConnectGate(props) {
@@ -92,15 +189,26 @@ function detectTheme() {
   return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
 }
 
-function HubPanel(props) {
-  const p = props || {}
-  const [tab, setTab] = React.useState('overview')
+function HubPanel({ ctx }) {
+  const [source, setSource] = React.useState('workbuddy')
+  const githubAttempt = useRef(null)
+  const channelAttempts = useRef(new Map())
+  const directory = useChannelDirectory(ctx)
+  const [selectedTabs, setSelectedTabs] = React.useState({})
+  const service = HUB_SERVICES[source]
+  const tab = selectedTabs[source] || service.tabs[0].id
+  const setTab = id => setSelectedTabs(previous => ({ ...previous, [source]: id }))
+  const isWorkBuddy = source === 'workbuddy'
   const [theme, setTheme] = React.useState(() => detectTheme())
   const [configVersion, setConfigVersion] = React.useState(0)
   /** '' means "follow the gateway's default exit". Shared with 网关. */
   const [realmView, setRealmView] = React.useState('')
 
-  const status = useLoader(fetchStatus, [configVersion], 20000)
+  const status = useLoader(fetchStatus, [configVersion], 20000, isWorkBuddy)
+  const bodyRef = React.useRef(null)
+  React.useEffect(() => {
+    if (bodyRef.current) bodyRef.current.scrollTop = 0
+  }, [source, tab])
 
   // Follow the host theme: a token change (theme switch) or an OS scheme change
   // must re-resolve, otherwise a dark GUI would keep the light palette.
@@ -150,15 +258,29 @@ function HubPanel(props) {
   // 设置 stays reachable while the gateway is offline or logged out: it owns the
   // gateway URL, the launch directory and the password, which are exactly the
   // things a user needs in order to fix an unreachable gateway.
-  if (tab === 'settings') {
+  if (source === 'codearts') {
+    body = h(CodeArtsModule, { tab, onOpenTab: setTab })
+  } else if (tab === 'clients') {
+    body = h(SubscriptionClients, { key: source, provider: source, title: service.label })
+  } else if (source === 'github') {
+    body = h(GitHubAccess, { attempt: githubAttempt })
+  } else if (service.channel) {
+    if (!directory.transport) body = h(Empty, null, '等待 DSH 渠道服务连接…')
+    else body = h(ChannelWorkspace, {
+      key: source, channel: service.channel, tab, directory,
+      attempts: channelAttempts, onOpenTab: setTab,
+    })
+  } else if (tab === 'settings') {
     body = h(SettingsModule, shared)
   } else if (tab === 'update') {
     // 更新 also stays reachable without a panel session: release discovery is the
     // plugin's own route, and "the gateway is down, is there a newer build that
     // fixes it?" is a question the user asks precisely then.
     body = h(UpdatesModule, shared)
+  } else if (status.loading && !status.data) {
+    body = h(Skeleton, null)
   } else if (!ready) {
-    body = h(ConnectGate, { status: statusData, onConnected: () => { void status.reload(); setConfigVersion(v => v + 1) } })
+    body = h(ConnectGate, { status: statusData, onConnected: status.reload })
   } else if (tab === 'overview') {
     body = h(OverviewModule, { ...shared, config })
   } else if (tab === 'gateway') {
@@ -179,15 +301,15 @@ function HubPanel(props) {
   return h('div', { className: 'wbx-page', 'data-wbx-theme': theme },
     h(Style, null),
     h('div', { className: 'wbx-head' },
-      h('div', { className: 'wbx-head-mark' }, h(HubMark, { size: 20 })),
-      h('div', { className: 'wbx-head-text' },
-        h('h1', { className: 'wbx-head-title' }, 'WorkBuddy 中枢'),
-        h('p', { className: 'wbx-head-sub' },
-          '本机 workbuddy2api-hub 网关的控制台：总览、网关、账号、用量、自动化、设置与日志。'),
-      ),
-      h('div', { className: 'wbx-head-side' },
-        h(Pill, { tone: gateway.reachable ? (gateway.authenticated ? 'ok' : 'warn') : 'bad' },
-          gateway.reachable ? (gateway.authenticated ? '在线' : '未登录') : '离线'),
+      h('div', { className: 'wbx-brand' },
+        h('div', { className: 'wbx-head-mark' }, h(HubMark, { size: 24 })),
+        h('h1', { className: 'wbx-head-title' }, HUB_TITLE)),
+      h(ChannelPicker, { source, onSelect: setSource, directory }),
+      isWorkBuddy ? h('div', { className: 'wbx-head-side' },
+        status.loading && !status.data
+          ? h(Pill, { tone: 'idle' }, '连接中')
+          : h(Pill, { tone: gateway.reachable ? (gateway.authenticated ? 'ok' : 'warn') : 'bad' },
+              gateway.reachable ? (gateway.authenticated ? '在线' : '未登录') : '离线'),
         realmText ? h(Chip, null, realmText) : null,
         accountText ? h(Chip, null, accountText) : null,
         // A release the user may want is worth one chip in the header; the 更新 tab
@@ -203,26 +325,27 @@ function HubPanel(props) {
             }, `可更新 ${updatePending} →`)
           : null,
         h(Btn, { mini: true, variant: 'quiet', busy: status.loading, onClick: () => status.reload() }, '刷新'),
-      ),
+      ) : null,
     ),
-    h('div', { className: 'wbx-tabs', role: 'tablist' },
-      TABS.map(item => h('button', {
+    h('div', { key: source, className: 'wbx-tabs', role: 'tablist', 'aria-label': service.label, onKeyDown: navigateHubTabs },
+      service.tabs.map(item => h('button', {
         key: item.id,
         type: 'button',
         role: 'tab',
+        tabIndex: tab === item.id ? 0 : -1,
         className: 'wbx-tab',
         'data-active': tab === item.id ? 'true' : 'false',
         'aria-selected': tab === item.id ? 'true' : 'false',
-        disabled: !ready && item.id !== 'settings' && item.id !== 'overview' && item.id !== 'update',
+        disabled: isWorkBuddy && !ready && item.id !== tab && item.id !== 'settings' && item.id !== 'overview' && item.id !== 'update',
         onClick: () => setTab(item.id),
       }, item.label))),
-    h('div', { className: 'wbx-body' }, body),
+    h('div', { className: 'wbx-body', ref: bodyRef, role: 'tabpanel', 'aria-label': service.tabs.find(item => item.id === tab)?.label }, body),
   )
 }
 
 // ---------------------------------------------------------------------------
 // Sidebar entry icon — drawn with currentColor so it follows the host theme.
-// A hub: one node feeding three downstream lanes.
+// Three streams converge around the open centre of the mark.
 // ---------------------------------------------------------------------------
 function HubMark(props) {
   const size = num(props && props.size) || 18
@@ -235,11 +358,13 @@ function HubMark(props) {
     'aria-hidden': true,
     focusable: false,
   },
-    h('circle', { cx: 5.5, cy: 12, r: 2.4, fill: 'currentColor', opacity: 0.95 }),
-    h('path', { d: 'M7.9 12h3.4M11.3 12l4.4-4.6M11.3 12l4.4 4.6M11.3 12h4.6', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round' }),
-    h('circle', { cx: 18.2, cy: 6.4, r: 1.9, fill: 'currentColor', opacity: 0.8 }),
-    h('circle', { cx: 18.2, cy: 12, r: 1.9, fill: 'currentColor', opacity: 0.95 }),
-    h('circle', { cx: 18.2, cy: 17.6, r: 1.9, fill: 'currentColor', opacity: 0.8 }),
+    [0, 120, 240].map((angle, index) => h('path', {
+      key: angle,
+      transform: 'rotate(' + angle + ' 12 12)',
+      d: 'M16.4 2.6C10.7 2.2 6.8 5.6 7.9 11.4C8.1 8.8 10.5 7 13.6 7C16.4 7 18.1 5.1 17.7 3.8Q17.5 2.8 16.4 2.6Z',
+      fill: 'currentColor', opacity: [1, 0.85, 0.7][index],
+    })),
+    h('circle', { cx: 12, cy: 12, r: 2.15, fill: 'currentColor' }),
   )
 }
 
@@ -247,7 +372,7 @@ function HubMark(props) {
 function SidebarEntry(props) {
   const p = props || {}
   return h('span', {
-    title: p.label || 'WorkBuddy 中枢',
+    title: p.label || HUB_TITLE,
     style: { display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: '100%', height: '100%' },
   }, h(HubMark, { size: num(p.size) || 18 }))
 }
@@ -263,12 +388,13 @@ return {
   apply(ctx) {
     // One rail icon whose id also addresses the central panel below.
     ctx.slots.inject('sidebar.panellist', () => ctx.slots.register(
-      { name: 'sidebar.panellist', id: PLUGIN_ID, order: 28, label: 'WorkBuddy 中枢' },
+      { name: 'sidebar.panellist', id: PLUGIN_ID, order: 28, label: HUB_TITLE },
       SidebarEntry,
     ))
     ctx.slots.inject('main', () => ctx.slots.register(
       { name: 'main', key: PLUGIN_ID },
-      HubPanel,
+      () => h(HubPanel, { ctx }),
     ))
+    registerCodeArtsComposer(ctx)
   },
 }

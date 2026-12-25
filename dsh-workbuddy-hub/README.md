@@ -1,7 +1,12 @@
-# dsh-workbuddy-hub
+# 汇流中枢 · Confluence Hub
 
-A DeepSeek Harness plugin that puts the **local workbuddy2api-hub gateway** in the DSH
-left sidebar: one rail icon, one central panel, eight modules.
+Open **汇流中枢** in the DSH sidebar to manage WorkBuddy, CodeArts and individual model channels.
+The header prioritizes channels with accounts. **更多渠道** opens the other providers and local clients.
+CodeArts uses its existing DSH host for OAuth, account management, model routing, usage, automation,
+updates and diagnostics. Each channel uses the registered DSH channel service. The local client and
+GitHub sign-in views use the existing subscription and EAC services.
+
+## WorkBuddy
 
 The gateway itself is a separate Python process
 ([workbuddy2api-hub](https://github.com/niyouqianma/workbuddy2api-hub)). It exposes an
@@ -90,15 +95,12 @@ with its version:
 
 | Verdict | Meaning | Examples |
 |---|---|---|
-| 跳过 | Outside this panel's coverage — the gateway gains the feature, the panel shows nothing for it | **CodeArts**（页面已移除）、语音 TTS/ASR、图片去水印 / 文本嵌入 / MCP、智能体 |
+| 跳过 | Features outside the WorkBuddy console | 网关内置的 CodeArts 出口、语音 TTS/ASR、图片去水印 / 文本嵌入 / MCP、智能体 |
 | 已在用 | The panel already surfaces this | 临期积分徽章、不可续期诊断、fallback_from 降级徽章、积分换算趋势、性能分位、数据备份 |
 | 可采纳 | A gateway improvement the panel can surface a little better | 日志查询提速、用量列表加载、连登 / 签到排程、默认出口、IP 黑名单 |
 
-**CodeArts is skipped unconditionally.** The panel's CodeArts page was removed
-deliberately; those capabilities live only in the gateway's own dashboard, and
-rebuilding that surface would mean maintaining a second UI for a feature this panel
-does not operate. `update-adopt-check.mjs` enforces both halves of that rule: every
-CodeArts note classifies as `skip`, and `06b-codearts.js` must not exist.
+The WorkBuddy release table skips notes for the gateway's built-in CodeArts exit.
+**CodeArts → 更新** uses the dedicated DSH provider's release feed.
 
 This table never changes what the gateway upgrade installs — installing v2.3.5+ still
 gives the gateway all its features. It only tells the reader which of those features
@@ -148,7 +150,7 @@ management route.
 
 The plugin can start the gateway for you — you do not need to run a launcher script first.
 
-1. Open the **WorkBuddy 中枢** rail icon.
+1. Open **汇流中枢** and select **WorkBuddy**.
 2. If the gateway is not running, open **设置 → 网关进程** and press **启动网关**.
    The Host locates the gateway checkout automatically (it looks for a directory
    containing `wb_proxy.py` under `%USERPROFILE%\WorkBuddy`, `%USERPROFILE%\Downloads`,
@@ -195,6 +197,22 @@ A balance that still disagrees with the upstream after a refresh is usually a st
 read outside this panel: the gateway also refreshes on its own schedule
 (`credits_refresh_hours`, 12 h by default, one account per 30-min tick), and a
 hand-run refresh is the way to bypass it.
+
+## Request timeouts
+
+The Host does not use one timeout for every gateway call; `lib/timeouts.js` owns the policy:
+
+| Call | Budget | Why |
+|---|---|---|
+| reads (`GET`, e.g. `/accounts`, `/usage/recent`) | 20 s | a dead gateway should show up in the header quickly (`/health` keeps its own 5 s probe) |
+| actions (`POST`/`DELETE`, e.g. `/accounts/credits`, `/accounts/checkin`, `/tasks/run`) | 180 s | the gateway walks the account pool serially with a 0.8–1.2 s "human-paced" gap per account |
+| `/v1/models`, `/v1/media/models`, `/catalog/refresh` | 90 s | a cache miss walks the upstream catalogue synchronously: two 10 s remote attempts, then a 30 s endpoint fallback |
+
+Why the split: on 2026-12-18 a manual 刷新积分 of six accounts took **22.2 s** in the gateway and returned
+HTTP 200 — while the Host's old blanket 20 s timeout had already given up, so the panel reported
+「网关 20000 ms 未响应」for a sweep that actually succeeded. A daily-chat / task pass is slower still.
+Timeout errors now name the budget and route (`网关 20 秒未响应（/accounts/credits）`) instead of only a
+raw millisecond count.
 
 ## Limitations
 
@@ -269,11 +287,13 @@ check, then one script per invariant that has broken before —
 | Check | Guards |
 |---|---|
 | `updates-check.mjs` | discovery compares against the *gateway* build, install asks the gateway to check first, every post-v2.1.3 route degrades on an older gateway, the download route keeps its positive list |
-| `update-adopt-check.mjs` | the 采纳建议 table covers the whole jump (not one release), every CodeArts note is `skip`, and the panel still has no CodeArts page |
+| `update-adopt-check.mjs` | 采纳建议 covers the full range of releases and skips the gateway's own CodeArts exit |
+| `test/unified-panel.mjs` | DSH slot registration, independent channels, offline WorkBuddy and per-channel tab selection |
 | `test/models.mjs` | multiplier parsing (`x1.33 credits`), per-exit diffing, first-reading-is-not-a-change, the background watcher, bounded history |
 | `scripts/api-keys-check.mjs` | Key 增删改走 upsert（不靠省略删除）、版本绑定可编辑、账号入口用 `key` 而非 `apiKey` |
 | `streak-check.mjs` | 成长计划连登 and 加油站签到连签 are shown as two labelled numbers, each from its own source, and no growth-derived tile is replaced by a placeholder |
 | `test/updates.mjs` | the release-discovery contracts: version ordering, source validation, opt-in background checks, the startup budget, safe persistence |
+| `test/timeouts.mjs` | the Host → gateway timeout policy: reads 20 s, account-pool actions 180 s (a six-account credit sweep measured 22.2 s), catalogue reads/pulls 90 s; query strings never hide the route |
 | `test/host-routes.mjs` | boots the Host half in-process and drives its real routes (including the loopback guard, the `/call` traversal refusal and a real streamed file download) |
 | `realm-sharing-check.mjs` | 总览 → 网关 share one realm value |
 | `credit-settle-check.mjs` | every credit-granting action refreshes the accounts it touched, and the reload happens *after* the refresh |
@@ -470,6 +490,26 @@ POST /settings/save {
   列表里缺的 Key 一律作废，所以「靠省略来删除」在第二个标签页或竞态保存时会误删。
 
 面板每次都回传全部行 + 显式删除列表，不依赖省略。
+
+#### 弹窗版式（0.7.3）
+
+「新增 / 编辑 Key」是固定头尾、中间滚动的三段式：标题和「取消 / 保存」始终留在视口内，
+只有表单主体滚动。之前整个弹窗是**一个**滚动容器，46 个模型加 6 个账号把「保存」顶到
+一屏之外——按钮其实存在，但用户看不到，看起来就像「配置完根本无法保存」。同时，
+「新 Key 必须填写密钥内容」这类校验提示原本发到设置页顶部的通知区，被模态遮罩挡住，
+点保存后毫无反馈；现在校验与保存失败都显示在弹窗底部的操作区里。
+
+表单本身也从「一个 auto-fit 网格塞满所有字段」改成两段：基本信息两列（名称 / 版本、
+密钥、日 Token 限额 / 并发上限 / 状态），白名单单独一组，每个白名单是「标题 + 已选计数
++ 筛选 / 全选当前 / 清空全部 + 限高清单」，不再是三列阶梯里高低错落的空洞。
+
+「全选当前」将筛选结果**并入**已有选择，不会把筛选之外已勾的项清掉；「清空全部」才会清空。
+日 Token 限额允许非负数字，并发上限必须是非负整数，非法值会在保存前提示。
+
+模型与账号目录支持异步加载，但只让最新一次请求更新弹窗，避免快速切换版本时旧目录覆盖
+新结果；目录读取失败会显示警告，已保存的限制不会被悄悄丢弃。键盘打开弹窗后焦点进入名称，
+Tab 在弹窗内循环，关闭后返回原来的新增 / 编辑按钮。保存成功后的列表刷新失败单独提示，
+不再误报为保存失败。
 
 ### API Key 账号（账号 → + API Key）
 

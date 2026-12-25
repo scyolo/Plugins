@@ -124,12 +124,8 @@ function installStateTone(state) {
 /**
  * Classify a release note into what this plugin can actually act on.
  *
- * The 发布说明 is the *gateway's* changelog. This panel is a console for the
- * gateway's management API, not the gateway itself, so a note's usefulness depends
- * on whether the panel surfaces that area at all. In particular CodeArts is a
- * third-exit feature that lives in the gateway's own dashboard — the panel's
- * CodeArts page was removed deliberately, so those notes are skipped rather than
- * tempting the user into rebuilding a surface nobody maintains.
+ * 发布说明 covers the WorkBuddy gateway. Its built-in CodeArts exit has a
+ * separate release cycle from the DSH CodeArts service used by this panel.
  *
  * Verdicts:
  *   skip  — outside the panel's coverage (CodeArts, TTS/ASR, images, MCP, agents…)
@@ -593,10 +589,7 @@ function UpdatesModule(props) {
 
     // ================= 采纳建议（按本插件是否接管来分类） =================
     //
-    // 发布说明是整个网关的变更清单，而本插件不是网关本身：里面的 CodeArts 能力
-    // 面板并不接管（该页面已删除），如果只把说明原文摆出来，读者会以为这些改动
-    // 也会进到面板里。所以这里按「本插件是否采纳」逐条标注，CodeArts 一律跳过，
-    // 其余标为可采纳 / 已在用，并在底部给出跳过的原因。
+    // 网关内置的 CodeArts 出口与 DSH 的独立 CodeArts 服务各自更新。
     adoptableNotes.length > 0
       ? h(Card, {
           title: '采纳建议',
@@ -618,8 +611,7 @@ function UpdatesModule(props) {
                 h('td', null, item.text)))))),
           // The one-line reason belongs under the table, not repeated in every row.
           h('p', { className: 'wbx-muted' },
-            'CodeArts 相关改动全部跳过：本插件的 CodeArts 页面已移除，这些能力只在网关看板里使用，'
-            + '采纳进面板会引入一套不再维护的界面。其余条目按插件现有能力择要采纳，不影响网关自身升级。'),
+            '此处仅评估 WorkBuddy 网关的更新。DSH 的 CodeArts 服务请在「CodeArts → 更新」中查看。'),
         )
       : null,
 
