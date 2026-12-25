@@ -1,0 +1,51 @@
+{
+  "format": 1,
+  "title": {
+    "zh": "scyolo 插件索引",
+    "en": "scyolo plugin index"
+  },
+  "plugins": [
+    {
+      "name": "dsh-confluence-hub",
+      "title": {
+        "zh": "汇流中枢",
+        "en": "Confluence Hub"
+      },
+      "description": {
+        "zh": "在 DSH 中统一管理 WorkBuddy 网关、CodeArts、多渠道模型账号、本机客户端与 API 账号，支持面板内一键自更新。",
+        "en": "Manage WorkBuddy gateway, CodeArts, multi-channel model accounts, local clients and API keys in DSH, with one-click self-update inside the panel."
+      },
+      "icon": "https://raw.githubusercontent.com/scyolo/Plugins/2400d88d3b426e7f2e4ba7052a4a990d61a2a400/dsh-confluence-hub/icon.svg",
+      "author": "scyolo",
+      "homepage": "https://github.com/scyolo/Plugins/tree/2400d88d3b426e7f2e4ba7052a4a990d61a2a400/dsh-confluence-hub",
+      "repository": {
+        "url": "https://github.com/scyolo/Plugins",
+        "directory": "dsh-confluence-hub"
+      },
+      "metadata": {
+        "keywords": [
+          "workbuddy",
+          "codearts",
+          "model-channels",
+          "gateway",
+          "self-update"
+        ]
+      },
+      "versions": [
+        {
+          "version": "0.9.0",
+          "publishTimestamp": 1798207099,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/scyolo/Plugins",
+            "commit": "2400d88d3b426e7f2e4ba7052a4a990d61a2a400",
+            "path": "dsh-confluence-hub"
+          },
+          "engines": {
+            "dsh": ">=0.3.0"
+          }
+        }
+      ]
+    }
+  ]
+}
