@@ -15,9 +15,9 @@
         "zh": "在 DSH 中统一管理 WorkBuddy 网关、CodeArts、多渠道模型账号、本机客户端与 API 账号，支持面板内一键自更新。",
         "en": "Manage WorkBuddy gateway, CodeArts, multi-channel model accounts, local clients and API keys in DSH, with one-click self-update inside the panel."
       },
-      "icon": "https://raw.githubusercontent.com/scyolo/Plugins/a74bb0eb9ebee03975eb74724c9aa7292a913260/dsh-confluence-hub/icon.svg",
+      "icon": "https://raw.githubusercontent.com/scyolo/Plugins/66628d1a6bb8d1bb8f3f5cdf9761e08ef90466e3/dsh-confluence-hub/icon.svg",
       "author": "scyolo",
-      "homepage": "https://github.com/scyolo/Plugins/tree/a74bb0eb9ebee03975eb74724c9aa7292a913260/dsh-confluence-hub",
+      "homepage": "https://github.com/scyolo/Plugins/tree/66628d1a6bb8d1bb8f3f5cdf9761e08ef90466e3/dsh-confluence-hub",
       "repository": {
         "url": "https://github.com/scyolo/Plugins",
         "directory": "dsh-confluence-hub"
@@ -32,6 +32,19 @@
         ]
       },
       "versions": [
+        {
+          "version": "0.9.2",
+          "publishTimestamp": 1798214059,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/scyolo/Plugins",
+            "commit": "66628d1a6bb8d1bb8f3f5cdf9761e08ef90466e3",
+            "path": "dsh-confluence-hub"
+          },
+          "engines": {
+            "dsh": ">=0.3.0"
+          }
+        },
         {
           "version": "0.9.1",
           "publishTimestamp": 1798211514,
