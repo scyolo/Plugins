@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// 更新
+// WorkBuddy 网关更新
 //
 // One question: is the gateway this panel talks to older than the newest stable
 // release? Two different processes answer the two halves of that:
@@ -16,6 +16,8 @@
 //
 // The panel never downloads an archive itself, and never claims a version changed
 // until the gateway comes back *reporting* that version.
+// This page owns ONLY the Python gateway runtime. The plugin package itself is
+// updated from the shell's single global 「插件更新」 view (PluginUpdateCenter).
 // ---------------------------------------------------------------------------
 
 /** How the gateway's own update chain advertises itself on `/updates`. */
@@ -503,11 +505,13 @@ function UpdatesModule(props) {
           : '选择一种更新源后保存'
 
   return h('div', { className: 'wbx-stack' },
+    h('div', { className: 'wbx-page-head' },
+      h('div', { className: 'wbx-page-head-text' },
+        h('h2', { className: 'wbx-page-title' }, 'WorkBuddy 网关更新'),
+        h('p', { className: 'wbx-page-sub' }, '这里只管理 WorkBuddy 网关运行时（Python 网关）的版本、发布说明、安装与回退。汇流中枢插件本体的更新请在顶部「插件更新」中统一处理。')),
+      h('span', { className: 'wbx-page-hint' }, '仅作用于 WorkBuddy 网关')),
     notice ? h(Notice, { tone: notice.tone, onClose: () => setNotice(null) }, notice.text) : null,
     update.error ? h(Notice, { tone: 'bad' }, `更新状态读取失败：${update.error}`) : null,
-
-    // 插件本体（dsh-confluence-hub）的 GitHub 自更新，与下方 Python 网关更新相互独立。
-    h(PluginSelfUpdateCard, null),
 
     // ================= 版本对照 =================
     h(Card, {

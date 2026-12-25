@@ -135,7 +135,7 @@ console.log(`registered slots: ${Object.keys(registry).join(', ')}`)
 // before the shell file.
 const moduleParts = parts.filter(n => n !== '08-shell.js')
 const moduleBody = moduleParts.map(n => fs.readFileSync(path.join(sourceDir, n), 'utf8')).join('\n')
-const names = ['OverviewModule', 'GatewayModule', 'AccountsModule', 'UsageModule', 'AutomationModule', 'SettingsModule', 'LogsModule', 'UpdatesModule', 'ModelsModule']
+const names = ['OverviewModule', 'GatewayModule', 'AccountsModule', 'UsageModule', 'AutomationModule', 'SettingsModule', 'LogsModule', 'UpdatesModule', 'ModelsModule', 'PluginUpdateCenter']
 // eslint-disable-next-line no-new-func
 const modules = new Function(
   'React', 'h', 'useState', 'useEffect', 'useMemo', 'useCallback', 'useRef',
@@ -299,6 +299,7 @@ const MODULES = [
   'SidebarEntry', 'OverviewModule', 'GatewayModule', 'AccountsModule',
   'UsageModule', 'AutomationModule', 'SettingsModule',
   'LogsModule', 'UpdatesModule', 'ModelsModule', 'HubPanel',
+  'PluginUpdateCenter',
 ]
 
 const shared = { pollSeconds: 15, onConfigChange() {}, config: {} }

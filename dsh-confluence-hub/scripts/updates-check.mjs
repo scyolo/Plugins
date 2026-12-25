@@ -165,18 +165,29 @@ for (const [route, file, label] of [
 }
 
 // ---- 9. the new page is reachable -----------------------------------------
-check(/id: 'update', label: '更新'/.test(shell), "08-shell.js: the 更新 tab is not registered")
+check(/id: 'update', label: '网关更新'/.test(shell), "08-shell.js: the 网关更新 tab is not registered")
+check(/id: 'update', label: 'CodeArts 更新'/.test(shell), "08-shell.js: the CodeArts 更新 tab is not registered")
 check(/body = h\(UpdatesModule/.test(shell), '08-shell.js: the 更新 tab renders no module')
 check(/item\.id !== 'update'/.test(shell),
   '08-shell.js: 更新 must stay reachable while the gateway is offline — that is when the question matters most')
 // The CodeArts provider is independent of the WorkBuddy gateway session.
 check(shell.includes('h(CodeArtsModule,') && shell.indexOf('h(CodeArtsModule,') < shell.indexOf('else if (!ready)'),
   '08-shell.js: CodeArts must be reachable without a WorkBuddy session')
+// Plugin self-update is ONE shell-owned global view, never a card inside a
+// channel update page (those only cover the WorkBuddy gateway / CodeArts runtime).
+check(shell.includes('h(PluginUpdateCenter,'), '08-shell.js: the global plugin update center is not rendered')
+check(!shell.includes('h(PluginSelfUpdateCard'), '08-shell.js: the plugin card must not be embedded in channel tabs')
+check(/pluginView \? null : h\('div', \{ key: source, className: 'wbx-tabs'/.test(shell),
+  '08-shell.js: channel tabs must be hidden while the global plugin update view is open')
+for (const name of ['07a-updates.js', '07e-codearts.js']) {
+  check(!read('src', 'client', name).includes('PluginSelfUpdateCard'), `${name}: channel update page must not embed plugin self-update`)
+}
 
 // ---- 10. the module list the render check drives stays complete ------------
 {
   const renderCheck = read('scripts', 'render-check.mjs')
   check(renderCheck.includes("'UpdatesModule'"), 'render-check.mjs: UpdatesModule is not rendered')
+  check(renderCheck.includes("'PluginUpdateCenter'"), 'render-check.mjs: PluginUpdateCenter is not rendered')
   check(read('scripts', 'check.mjs').includes('unified-panel.mjs'), 'check.mjs: missing service navigation checks')
 }
 

@@ -12,7 +12,7 @@ const WORKBUDDY_TABS = [
   { id: 'automation', label: '自动化' },
   { id: 'settings', label: '设置' },
   { id: 'logs', label: '日志' },
-  { id: 'update', label: '更新' },
+  { id: 'update', label: '网关更新' },
 ]
 
 const HUB_SERVICES = {
@@ -25,7 +25,7 @@ const HUB_SERVICES = {
       { id: 'models', label: '模型' },
       { id: 'usage', label: '用量' },
       { id: 'automation', label: '自动化' },
-      { id: 'update', label: '更新' },
+      { id: 'update', label: 'CodeArts 更新' },
       { id: 'diagnostics', label: '诊断' },
       { id: 'about', label: '关于' },
     ],
@@ -195,15 +195,14 @@ function HubPanel({ ctx }) {
   const channelAttempts = useRef(new Map())
   const directory = useChannelDirectory(ctx)
   const [selectedTabs, setSelectedTabs] = React.useState({})
+  const [pluginView, setPluginView] = React.useState(false)
   const service = HUB_SERVICES[source]
   const tab = selectedTabs[source] || service.tabs[0].id
   const setTab = id => setSelectedTabs(previous => ({ ...previous, [source]: id }))
   const isWorkBuddy = source === 'workbuddy'
   const pluginSu = useSelfUpdate()
   const pluginSuStatus = obj(pluginSu.status)
-  const pluginSuAvailable = pluginSuStatus.updateAvailable === true
-  const pluginSuActive = selfUpdateIsJobActive(pluginSuStatus)
-  const pluginSuVersion = str(pluginSuStatus.latestVersion || obj(pluginSuStatus.lastCheck).latestVersion)
+  const pluginEntry = selfUpdateEntryState(pluginSuStatus)
   const [theme, setTheme] = React.useState(() => detectTheme())
   const [configVersion, setConfigVersion] = React.useState(0)
   /** '' means "follow the gateway's default exit". Shared with 网关. */
@@ -213,7 +212,7 @@ function HubPanel({ ctx }) {
   const bodyRef = React.useRef(null)
   React.useEffect(() => {
     if (bodyRef.current) bodyRef.current.scrollTop = 0
-  }, [source, tab])
+  }, [source, tab, pluginView])
 
   // Follow the host theme: a token change (theme switch) or an OS scheme change
   // must re-resolve, otherwise a dark GUI would keep the light palette.
@@ -263,7 +262,9 @@ function HubPanel({ ctx }) {
   // 设置 stays reachable while the gateway is offline or logged out: it owns the
   // gateway URL, the launch directory and the password, which are exactly the
   // things a user needs in order to fix an unreachable gateway.
-  if (source === 'codearts') {
+  if (pluginView) {
+    body = h(PluginUpdateCenter, { onBack: () => setPluginView(false) })
+  } else if (source === 'codearts') {
     body = h(CodeArtsModule, { tab, onOpenTab: setTab })
   } else if (tab === 'clients') {
     body = h(SubscriptionClients, { key: source, provider: source, title: service.label })
@@ -309,7 +310,7 @@ function HubPanel({ ctx }) {
       h('div', { className: 'wbx-brand' },
         h('div', { className: 'wbx-head-mark' }, h(HubMark, { size: 24 })),
         h('h1', { className: 'wbx-head-title' }, HUB_TITLE)),
-      h(ChannelPicker, { source, onSelect: setSource, directory }),
+      h(ChannelPicker, { source, onSelect: id => { setSource(id); setPluginView(false) }, directory }),
       isWorkBuddy ? h('div', { className: 'wbx-head-side' },
         status.loading && !status.data
           ? h(Pill, { tone: 'idle' }, '连接中')
@@ -317,41 +318,37 @@ function HubPanel({ ctx }) {
               gateway.reachable ? (gateway.authenticated ? '在线' : '未登录') : '离线'),
         realmText ? h(Chip, null, realmText) : null,
         accountText ? h(Chip, null, accountText) : null,
-        // A release the user may want is worth one chip in the header; the 更新 tab
-        // carries the detail. Clicking it opens that tab rather than doing anything.
+        // A gateway release the user may want is worth one chip in the header; the
+        // 网关更新 tab carries the detail. It never refers to the plugin package.
         updatePending
           ? h('button', {
               type: 'button',
               className: 'wbx-chip-btn',
-              title: `有新版本 ${updatePending}：打开「更新」页查看发布说明并安装`,
+              title: `有新版本 ${updatePending}：打开「网关更新」页查看发布说明并安装`,
               // A trailing arrow + the word 查看 make it read as a jump, not as a
               // status the user is supposed to interpret.
               onClick: () => setTab('update'),
-            }, `可更新 ${updatePending} →`)
+            }, `网关可更新 ${updatePending} →`)
           : null,
         h(Btn, { mini: true, variant: 'quiet', busy: status.loading, onClick: () => status.reload() }, '刷新'),
       ) : null,
-      // Plugin self-update reminder is shown on EVERY service tab, not just WorkBuddy.
-      pluginSuAvailable || pluginSuActive
-        ? h('button', {
-            type: 'button',
-            className: 'wbx-chip-btn',
-            style: { marginLeft: isWorkBuddy ? 0 : 'auto' },
-            title: pluginSuActive ? '汇流中枢插件正在更新中' : '汇流中枢插件有新版本 ' + pluginSuVersion + '，点击前往更新',
-            onClick: () => {
-              if (!isWorkBuddy) setSource('workbuddy')
-              setTab('update')
-              setTimeout(() => {
-                try {
-                  const el = document.querySelector('[data-self-update-card]')
-                  if (el && el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
-                } catch { /* optional scroll */ }
-              }, 120)
-            },
-          }, pluginSuActive ? '插件更新中…' : '插件可更新 ' + (pluginSuVersion || '') + ' →')
-        : null,
+      // One always-visible entry for the plugin package itself, independent of the
+      // active service. It opens a shell-owned page instead of a channel update tab.
+      h('button', {
+        type: 'button',
+        className: 'wbx-plugin-entry',
+        'data-plugin-update-entry': '1',
+        'data-state': pluginEntry.state,
+        'data-active': pluginView ? 'true' : 'false',
+        'aria-pressed': pluginView ? 'true' : 'false',
+        title: pluginEntry.title,
+        style: { marginLeft: isWorkBuddy ? 0 : 'auto' },
+        onClick: () => setPluginView(true),
+      },
+        h('span', { 'aria-hidden': true, style: { width: 6, height: 6, borderRadius: '50%', background: pluginEntry.tone, flex: '0 0 auto' } }),
+        pluginEntry.text),
     ),
-    h('div', { key: source, className: 'wbx-tabs', role: 'tablist', 'aria-label': service.label, onKeyDown: navigateHubTabs },
+    pluginView ? null : h('div', { key: source, className: 'wbx-tabs', role: 'tablist', 'aria-label': service.label, onKeyDown: navigateHubTabs },
       service.tabs.map(item => h('button', {
         key: item.id,
         type: 'button',
@@ -363,11 +360,8 @@ function HubPanel({ ctx }) {
         disabled: isWorkBuddy && !ready && item.id !== tab && item.id !== 'settings' && item.id !== 'overview' && item.id !== 'update',
         onClick: () => setTab(item.id),
       },
-        item.label,
-        item.id === 'update' && pluginSuAvailable
-          ? h('span', { title: '插件本体有新版本可更新', style: { width: 6, height: 6, borderRadius: '50%', background: 'var(--wbx-warn)' } })
-          : null))),
-    h('div', { className: 'wbx-body', ref: bodyRef, role: 'tabpanel', 'aria-label': service.tabs.find(item => item.id === tab)?.label }, body),
+        item.label))),
+    h('div', { className: 'wbx-body', ref: bodyRef, role: 'tabpanel', 'aria-label': pluginView ? '插件更新' : service.tabs.find(item => item.id === tab)?.label }, body),
   )
 }
 

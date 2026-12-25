@@ -812,16 +812,16 @@ function AutomationModule(props) {
     // One pointer, not a second version card. This page used to read the gateway's
     // own `/updates`, which on an older portable build answers `HTTP 404` for a
     // repository that no longer exists — showing that answer here would contradict
-    // the 更新 page, which asks GitHub directly and knows better. The 更新 tab owns
-    // version state; this card only says where to look.
+    // the 网关更新 page, which asks GitHub directly and knows better. The 网关更新 tab
+    // owns the gateway version state; this card only says where to look.
     h(Card, { title: '版本与更新' },
       h('p', { className: 'wbx-muted' },
-        '网关版本、发布说明、检查 / 安装 / 回退与数据备份都在「更新」页统一处理。'),
+        '网关版本、发布说明、检查 / 安装 / 回退与数据备份都在「网关更新」页统一处理。'),
       h('div', { className: 'wbx-row' },
         h(Btn, {
           mini: true,
           variant: 'quiet',
           onClick: () => p.onOpenTab && p.onOpenTab('update'),
-        }, '打开「更新」页'))),
+        }, '打开「网关更新」页'))),
   )
 }

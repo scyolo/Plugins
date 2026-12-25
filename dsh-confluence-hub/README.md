@@ -12,9 +12,9 @@ GitHub sign-in views use the existing subscription and EAC services.
 
 ### 用户侧：三种安装方式，都能看到更新提示
 
-无论当初用哪种方式安装，更新提示都会出现在以下位置（后三种始终生效，不依赖安装方式）：
+无论当初用哪种方式安装，插件本体只有一个统一的更新入口，不会再出现在各渠道的更新页里：
 
-- **汇流中枢面板**：左侧导航栏「汇流中枢」图标上的橙色圆点、面板顶部的更新角标，以及「更新」页 / CodeArts 更新页顶部的 **汇流中枢插件更新** 卡片（显示当前版本 → 最新版本、更新说明、发布时间与「一键更新」按钮）。
+- **汇流中枢面板**：左侧导航栏「汇流中枢」图标上的橙色圆点；面板顶部始终可见的「插件更新」入口（可更新时显示最新版本，更新中显示进度，已是最新也会显示状态）。点击入口进入唯一的 **插件更新** 页，其中的「汇流中枢插件更新」卡片显示当前版本 → 最新版本、更新说明、发布时间与「一键更新」按钮。WorkBuddy 的「网关更新」页与 CodeArts 的「CodeArts 更新」页只管理各自运行时，不包含插件本体更新。
 - **DSH 官方插件详情页**：打开 插件管理 → 汇流中枢，详情页的版本徽标、操作按钮和详情区块中也会显示自更新入口。
 - **DSH 官方「发现」页**（仅对通过「发现」页或固定提交 git 源安装的用户）：显示官方原生的「更新」按钮。
 
@@ -32,7 +32,7 @@ GitHub sign-in views use the existing subscription and EAC services.
 - **账号与配置零丢失**：插件更新只替换插件包本身。WorkBuddy 网关与密码、12 个渠道账号与 token、CodeArts 账号、客户端订阅、API Key 等全部存放在 `~/.dsh/`（如 `workbuddy-hub/`、`channel-pack/`、`codearts-hub-*.json`），不在插件目录内，更新不会触碰。
 - **不影响同仓库其他插件**：本仓库同时发布 Magpie 等其他插件，汇流中枢的 Release 标签固定为 `confluence-hub-v<版本>` 且 `make_latest=false`，不会抢占仓库的 `releases/latest`。
 
-想让 DSH 官方「发现」页也能搜到汇流中枢：在「汇流中枢插件更新」卡片中点击 **订阅到官方发现页**，会把索引地址 `https://raw.githubusercontent.com/scyolo/Plugins/main/market-index.json` 追加进官方插件市场索引（保留你已订阅的其他索引）。
+想让 DSH 官方「发现」页也能搜到汇流中枢：从顶部「插件更新」入口进入插件更新页，点击插件更新卡片中的 **加入官方「发现」页索引**，会把索引地址 `https://raw.githubusercontent.com/scyolo/Plugins/main/market-index.json` 追加进官方插件市场索引（保留你已订阅的其他索引）。
 
 ### 作者侧：怎么推送更新，让用户看到更新
 

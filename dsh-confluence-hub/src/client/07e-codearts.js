@@ -1044,7 +1044,11 @@ function CodeArtsUpdatePage(props) {
   }
   const url = safeHubLink(update.releaseUrl)
   return h('div', { className: 'wbx-stack' },
-    h(PluginSelfUpdateCard, { compact: true }),
+    h('div', { className: 'wbx-page-head' },
+      h('div', { className: 'wbx-page-head-text' },
+        h('h2', { className: 'wbx-page-title' }, 'CodeArts 更新'),
+        h('p', { className: 'wbx-page-sub' }, '这里只检查 CodeArts 运行时的版本与更新策略，不会替换汇流中枢插件文件。插件本体的更新请在顶部「插件更新」中统一处理。')),
+      h('span', { className: 'wbx-page-hint' }, '仅作用于 CodeArts 运行时')),
     h(Card, {
       title: '版本检查',
       sub: source.configured ? str(source.label) || (source.type + ' · ' + source.value) : '未配置更新源',

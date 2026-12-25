@@ -211,7 +211,7 @@ export function updateMonorepoReadme(readmeText, info) {
   const sectionBody = [
     '### 汇流中枢安装与更新',
     '',
-    '- **面板一键自更新（推荐）**：已安装汇流中枢的用户打开插件「更新」页点击「一键更新」即可升级到最新版（自动下载 Release 的 .tgz 安装包并自动回滚兜底）。也可在 DSH「设置 → 插件 → 插件详情」点击「一键更新」。',
+    '- **面板一键自更新（推荐）**：已安装汇流中枢的用户打开面板顶部「插件更新」入口，点击「一键更新」即可升级到最新版（自动下载 Release 的 .tgz 安装包并自动回滚兜底）。也可在 DSH「设置 → 插件 → 插件详情」点击「一键更新」。',
     '- **Git 在线源安装 / 官方发现页更新**：在「设置 → 插件」添加插件并填入：',
     '',
     '    git+https://github.com/' + repo + '.git#main&path:/' + packageDir,
@@ -264,7 +264,7 @@ export function generateReleaseNotes(runGit, info) {
   ].concat(bullets, [
     '',
     '### 安装与更新',
-    '- **面板一键更新**：插件「更新」页点击「一键更新到最新版本」（自动使用 ' + bt + D.packageName + '-' + version + '.tgz' + bt + ' 安装包，失败自动回滚）。',
+    '- **面板一键更新**：打开面板顶部「插件更新」入口，点击「一键更新到最新版本」（自动使用 ' + bt + D.packageName + '-' + version + '.tgz' + bt + ' 安装包，失败自动回滚）。',
     '- **固定提交在线安装**：' + bt + 'git+https://github.com/scyolo/Plugins.git#' + commit + '&path:/' + D.packageDir + bt + '（锁定本次发布提交，DSH 发现页可追踪同仓库后续更新）。',
     '- **手动目录安装**：下载 ' + bt + D.packageName + '-' + version + '.zip' + bt + ' 解压得到 ' + bt + D.packageDir + '/' + bt + ' 目录，在 DSH 插件管理中「添加插件」选择该目录。',
     '- 渠道账号与网关配置保存在用户配置目录（' + bt + '~/.dsh/workbuddy-hub' + bt + '、' + bt + 'channel-pack' + bt + ' 等），更新插件不会删除账号数据。',

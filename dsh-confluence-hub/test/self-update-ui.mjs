@@ -232,6 +232,7 @@ async function createUiHarness(getServerStatus, onHttp) {
     clearTimeout,
     setInterval,
     clearInterval,
+    MutationObserver: class { observe() {} disconnect() {} },
   })
 
   const registeredSlots = new Map()
@@ -261,6 +262,7 @@ async function createUiHarness(getServerStatus, onHttp) {
     },
     flush,
     text: () => textOf(tree),
+    get tree() { return tree },
     findButton,
     click,
     allButtons: () => walk(tree).filter(n => n.type === 'button').map(textOf),
@@ -469,6 +471,103 @@ await scenario('check failure still exposes retry and migrate buttons prominentl
   assert.ok(migrateCall, 'migrate still available even when check failed')
   assert.deepEqual(migrateCall.body, { method: 'auto', allowSameVersion: true })
   await h.unmount()
+})
+
+await scenario('global plugin update entry opens the single update center from the gateway tab', async () => {
+  const server = baseStatus({
+    updateAvailable: true,
+    latestVersion: '0.9.1',
+    lastCheck: Object.assign({}, baseStatus().lastCheck, {
+      latestVersion: '0.9.1',
+      notes: '### 更新内容\n- 插件更新入口统一到顶部\n- 各渠道更新页只管理自己的运行时',
+      releaseUrl: 'https://github.com/scyolo/Plugins/releases/tag/confluence-hub-v0.9.1',
+    }),
+  })
+  const h = await createUiHarness(() => server, null)
+  await h.mount(h.slots.get('main')[0].comp({}))
+  let txt = h.text()
+  assert.ok(txt.includes('插件可更新 v0.9.1'), 'header entry visible on default service')
+  assert.ok(!txt.includes('汇流中枢插件本体更新'), 'plugin card is not rendered until the global entry is opened')
+  const tabLabels = walk(h.tree).filter(n => n.props && n.props.role === 'tab').map(textOf)
+  assert.ok(tabLabels.includes('网关更新'), 'gateway tab is explicitly labelled: ' + tabLabels.join(' | '))
+  assert.ok(!tabLabels.includes('更新'), 'no ambiguous channel tab named just 更新')
+
+  await h.click('网关更新')
+  txt = h.text()
+  assert.ok(txt.includes('WorkBuddy 网关更新'), 'gateway tab has an explicit runtime title')
+  assert.ok(txt.includes('仅作用于 WorkBuddy 网关'), 'gateway tab states its scope')
+  assert.ok(!txt.includes('汇流中枢插件本体更新'), 'gateway update page no longer embeds plugin self-update')
+  assert.ok(!txt.includes('一键更新到'), 'gateway update page shows no plugin update action')
+  assert.ok(txt.includes('插件可更新 v0.9.1'), 'global entry stays visible inside the gateway tab')
+
+  await h.click('插件可更新')
+  txt = h.text()
+  assert.ok(txt.includes('汇流中枢插件本体更新'), 'global center renders the plugin self-update card')
+  assert.ok(txt.includes('发现新版本 v0.9.1'), 'global center shows the latest plugin version')
+  assert.ok(txt.includes('一键更新到 v0.9.1'), 'global center offers the one-click update')
+  assert.ok(txt.includes('← 返回'), 'global center offers a way back to channel tabs')
+  assert.equal(walk(h.tree).filter(n => n.props && n.props.role === 'tab').length, 0, 'channel tabs are hidden in global plugin view')
+  assert.equal(walk(h.tree).find(n => n.props && n.props['data-plugin-update-entry'] === '1').props['data-active'], 'true', 'global entry reports active state')
+
+  await h.click('一键更新到 v0.9.1')
+  assert.ok(h.text().includes('确认将汇流中枢插件从 v0.9.0 更新到 v0.9.1'), 'confirmation appears in global center')
+  await h.click('确认更新到 v0.9.1')
+  const installCall = h.httpLog.find(r => r.url.includes('/plugin-update/install'))
+  assert.ok(installCall, 'install POST issued from global center')
+  assert.deepEqual(installCall.body, { method: 'auto', allowSameVersion: false })
+  await h.click('← 返回')
+  txt = h.text()
+  assert.ok(txt.includes('WorkBuddy 网关更新'), 'return restores the previous channel tab')
+  assert.ok(walk(h.tree).some(n => n.props && n.props.role === 'tab'), 'tabs return after leaving global view')
+  assert.ok(txt.includes('插件可更新 v0.9.1'), 'global entry remains available after returning')
+  await h.unmount()
+})
+
+await scenario('plugin update entry stays visible on CodeArts and in the up-to-date state', async () => {
+  const server = baseStatus({
+    updateAvailable: false,
+    latestVersion: '0.9.1',
+    lastCheck: Object.assign({}, baseStatus().lastCheck, { ok: true, latestVersion: '0.9.1' }),
+  })
+  const h = await createUiHarness(() => server, null)
+  await h.mount(h.slots.get('main')[0].comp({}))
+  assert.ok(h.text().includes('插件更新 · 已是最新'), 'up-to-date state is visible without hiding the entry')
+  await h.click('CodeArts')
+  let txt = h.text()
+  assert.ok(txt.includes('插件更新 · 已是最新'), 'global entry remains visible after switching service')
+  const tabLabels = walk(h.tree).filter(n => n.props && n.props.role === 'tab').map(textOf)
+  assert.ok(tabLabels.includes('CodeArts 更新'), 'CodeArts update tab is explicitly labelled: ' + tabLabels.join(' | '))
+  assert.ok(!txt.includes('汇流中枢插件本体更新'), 'CodeArts default page does not embed plugin self-update')
+  await h.click('插件更新 · 已是最新')
+  txt = h.text()
+  assert.ok(txt.includes('汇流中枢插件本体更新'), 'global center opens from CodeArts')
+  assert.ok(txt.includes('当前已是最新版本 v0.9.0'), 'global center reports the current plugin version')
+  assert.equal(walk(h.tree).filter(n => n.props && n.props.role === 'tab').length, 0, 'CodeArts tabs are hidden in global plugin view')
+  assert.ok(!h.httpLog.some(r => r.url.includes('/plugin-update/install')), 'no install request without a click')
+  await h.unmount()
+})
+
+await scenario('header entry exposes a failed check and opens the global center for retry', async () => {
+  const server = baseStatus({
+    lastCheck: { ok: false, error: '检查插件更新失败：HTTP 404' },
+  })
+  const h = await createUiHarness(() => server, null)
+  await h.mount(h.slots.get('main')[0].comp({}))
+  assert.ok(h.text().includes('插件更新 · 检查失败'), 'failed check is surfaced by the always-visible entry')
+  await h.click('插件更新 · 检查失败')
+  assert.ok(h.text().includes('汇流中枢插件本体更新'), 'global center opens from the failed-check state')
+  assert.ok(h.text().includes('重新检查更新'), 'global center offers retry')
+  await h.unmount()
+})
+
+await scenario('source placement: channel update pages never embed PluginSelfUpdateCard', async () => {
+  const readClient = name => readFileSync(new URL('../src/client/' + name, import.meta.url), 'utf8')
+  assert.ok(!readClient('07a-updates.js').includes('PluginSelfUpdateCard'), 'WorkBuddy gateway update page must not embed plugin self-update')
+  assert.ok(!readClient('07e-codearts.js').includes('PluginSelfUpdateCard'), 'CodeArts update page must not embed plugin self-update')
+  const shellSource = readClient('08-shell.js')
+  assert.ok(shellSource.includes('h(PluginUpdateCenter'), 'shell renders the global plugin update center')
+  assert.ok(!shellSource.includes('h(PluginSelfUpdateCard'), 'shell does not put the plugin card inside a channel tab')
+  assert.ok(readClient('07f-self-update.js').includes('function PluginUpdateCenter'), 'global center component is defined')
 })
 
 console.log('SELF-UPDATE UI TESTS PASSED (' + passed + ')')

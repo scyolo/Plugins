@@ -1334,6 +1334,16 @@ const CSS = `
 .wbx-chip-btn{cursor:pointer;font:inherit;font-size:11px;line-height:1.5;border:1px solid color-mix(in srgb,var(--wbx-warn) 42%,var(--wbx-border));background:color-mix(in srgb,var(--wbx-warn) 8%,var(--wbx-surface-card));color:var(--wbx-warn);padding:1px 7px;border-radius:999px;white-space:nowrap}
 .wbx-chip-btn:hover{background:color-mix(in srgb,var(--wbx-warn) 16%,var(--wbx-surface-card))}
 .wbx-chip-btn:focus-visible{outline:2px solid var(--wbx-warn);outline-offset:2px}
+/* The single global plugin-update entry in the header. Neutral at rest so it is
+   always discoverable, tinted only to report an available update or a failure. */
+.wbx-plugin-entry{display:inline-flex;align-items:center;gap:5px;cursor:pointer;font:inherit;font-size:11.5px;line-height:1.5;border:1px solid var(--wbx-border);background:var(--wbx-surface-inset);color:var(--wbx-text-2);padding:2px 9px;border-radius:999px;white-space:nowrap}
+.wbx-plugin-entry:hover{background:var(--wbx-surface-card);border-color:var(--wbx-border-strong);color:var(--wbx-text)}
+.wbx-plugin-entry:focus-visible{outline:2px solid var(--wbx-accent);outline-offset:2px}
+.wbx-plugin-entry[data-state="available"],.wbx-plugin-entry[data-state="active"]{border-color:color-mix(in srgb,var(--wbx-warn) 42%,var(--wbx-border));background:color-mix(in srgb,var(--wbx-warn) 8%,var(--wbx-surface-card));color:var(--wbx-warn);font-weight:600}
+.wbx-plugin-entry[data-state="available"]:hover,.wbx-plugin-entry[data-state="active"]:hover{background:color-mix(in srgb,var(--wbx-warn) 16%,var(--wbx-surface-card))}
+.wbx-plugin-entry[data-state="current"]{border-color:color-mix(in srgb,var(--wbx-ok) 32%,var(--wbx-border));color:var(--wbx-ok)}
+.wbx-plugin-entry[data-state="error"]{border-color:color-mix(in srgb,var(--wbx-bad) 38%,var(--wbx-border));background:color-mix(in srgb,var(--wbx-bad) 7%,var(--wbx-surface-card));color:var(--wbx-bad)}
+.wbx-plugin-entry[data-active="true"]{border-color:color-mix(in srgb,var(--wbx-accent) 55%,var(--wbx-border));background:color-mix(in srgb,var(--wbx-accent) 10%,var(--wbx-surface-card));color:var(--wbx-accent)}
 .wbx-channel{min-width:0}
 .wbx-channel-model{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-width:0;padding:2px 0;white-space:normal;overflow-wrap:anywhere}
 .wbx-channel-compact .wbx-table{min-width:0}
@@ -5589,17 +5599,17 @@ function AutomationModule(props) {
     // One pointer, not a second version card. This page used to read the gateway's
     // own `/updates`, which on an older portable build answers `HTTP 404` for a
     // repository that no longer exists — showing that answer here would contradict
-    // the 更新 page, which asks GitHub directly and knows better. The 更新 tab owns
-    // version state; this card only says where to look.
+    // the 网关更新 page, which asks GitHub directly and knows better. The 网关更新 tab
+    // owns the gateway version state; this card only says where to look.
     h(Card, { title: '版本与更新' },
       h('p', { className: 'wbx-muted' },
-        '网关版本、发布说明、检查 / 安装 / 回退与数据备份都在「更新」页统一处理。'),
+        '网关版本、发布说明、检查 / 安装 / 回退与数据备份都在「网关更新」页统一处理。'),
       h('div', { className: 'wbx-row' },
         h(Btn, {
           mini: true,
           variant: 'quiet',
           onClick: () => p.onOpenTab && p.onOpenTab('update'),
-        }, '打开「更新」页'))),
+        }, '打开「网关更新」页'))),
   )
 }
 
@@ -6603,7 +6613,7 @@ function LogsModule(props) {
 
     // ===== src/client/07a-updates.js =====
 // ---------------------------------------------------------------------------
-// 更新
+// WorkBuddy 网关更新
 //
 // One question: is the gateway this panel talks to older than the newest stable
 // release? Two different processes answer the two halves of that:
@@ -6620,6 +6630,8 @@ function LogsModule(props) {
 //
 // The panel never downloads an archive itself, and never claims a version changed
 // until the gateway comes back *reporting* that version.
+// This page owns ONLY the Python gateway runtime. The plugin package itself is
+// updated from the shell's single global 「插件更新」 view (PluginUpdateCenter).
 // ---------------------------------------------------------------------------
 
 /** How the gateway's own update chain advertises itself on `/updates`. */
@@ -7107,11 +7119,13 @@ function UpdatesModule(props) {
           : '选择一种更新源后保存'
 
   return h('div', { className: 'wbx-stack' },
+    h('div', { className: 'wbx-page-head' },
+      h('div', { className: 'wbx-page-head-text' },
+        h('h2', { className: 'wbx-page-title' }, 'WorkBuddy 网关更新'),
+        h('p', { className: 'wbx-page-sub' }, '这里只管理 WorkBuddy 网关运行时（Python 网关）的版本、发布说明、安装与回退。汇流中枢插件本体的更新请在顶部「插件更新」中统一处理。')),
+      h('span', { className: 'wbx-page-hint' }, '仅作用于 WorkBuddy 网关')),
     notice ? h(Notice, { tone: notice.tone, onClose: () => setNotice(null) }, notice.text) : null,
     update.error ? h(Notice, { tone: 'bad' }, `更新状态读取失败：${update.error}`) : null,
-
-    // 插件本体（dsh-confluence-hub）的 GitHub 自更新，与下方 Python 网关更新相互独立。
-    h(PluginSelfUpdateCard, null),
 
     // ================= 版本对照 =================
     h(Card, {
@@ -9556,7 +9570,11 @@ function CodeArtsUpdatePage(props) {
   }
   const url = safeHubLink(update.releaseUrl)
   return h('div', { className: 'wbx-stack' },
-    h(PluginSelfUpdateCard, { compact: true }),
+    h('div', { className: 'wbx-page-head' },
+      h('div', { className: 'wbx-page-head-text' },
+        h('h2', { className: 'wbx-page-title' }, 'CodeArts 更新'),
+        h('p', { className: 'wbx-page-sub' }, '这里只检查 CodeArts 运行时的版本与更新策略，不会替换汇流中枢插件文件。插件本体的更新请在顶部「插件更新」中统一处理。')),
+      h('span', { className: 'wbx-page-hint' }, '仅作用于 CodeArts 运行时')),
     h(Card, {
       title: '版本检查',
       sub: source.configured ? str(source.label) || (source.type + ' · ' + source.value) : '未配置更新源',
@@ -10274,11 +10292,12 @@ function ChannelAccountsModule({ channel, directory, attempts, accounts, rows, s
 //
 // One shared browser store polls Host GET /plugin-update (purely local status,
 // no GitHub requests from polling). It backs every surface:
-//   - PluginSelfUpdateCard        inside 更新 tabs and official detail section
+//   - PluginUpdateCenter          the single shell-owned 插件更新 page for every service
+//   - PluginSelfUpdateCard        inside PluginUpdateCenter and official detail section
 //   - SelfUpdateOfficialBadge     plugins.detail.badge
 //   - SelfUpdateOfficialAction    plugins.detail.actions
 //   - SelfUpdateOfficialSection   plugins.detail.section
-//   - Sidebar dot & header chip   in 08-shell.js
+//   - Sidebar dot & header entry  in 08-shell.js
 // ---------------------------------------------------------------------------
 
 const SELF_UPDATE_PKG_NAME = 'dsh-confluence-hub'
@@ -10319,6 +10338,42 @@ function selfUpdateIsJobActive(status) {
   const st = obj(status)
   if (st.jobActive === true) return true
   return Boolean(st.job && st.job.active === true)
+}
+
+/** Stable summary for the one global header entry, independent of the active channel. */
+function selfUpdateEntryState(status) {
+  const st = obj(status)
+  const lc = obj(st.lastCheck)
+  const latest = str(st.latestVersion || lc.latestVersion)
+  const current = str(st.currentVersion)
+  if (selfUpdateIsJobActive(st)) {
+    return { state: 'active', text: '插件更新中…', tone: 'var(--wbx-warn)', title: '汇流中枢插件正在更新中，点击查看进度' }
+  }
+  if (st.updateAvailable === true) {
+    return {
+      state: 'available',
+      text: '插件可更新' + (latest ? ' v' + latest : '') + ' →',
+      tone: 'var(--wbx-warn)',
+      title: '汇流中枢插件有新版本' + (latest ? ' ' + latest : '') + '，点击打开插件更新页',
+    }
+  }
+  if (lc.ok === true) {
+    return {
+      state: 'current',
+      text: '插件更新 · 已是最新',
+      tone: 'var(--wbx-ok)',
+      title: '汇流中枢插件已是最新版本' + (current ? ' v' + current : '') + '，点击查看插件更新',
+    }
+  }
+  if (lc.ok === false) {
+    return {
+      state: 'error',
+      text: '插件更新 · 检查失败',
+      tone: 'var(--wbx-bad)',
+      title: '上次检查插件更新失败' + (str(lc.error) ? '：' + str(lc.error) : '') + '，点击打开插件更新页重试',
+    }
+  }
+  return { state: 'idle', text: '插件更新', tone: 'var(--wbx-idle)', title: '打开汇流中枢插件更新页：检查并更新插件本体' }
 }
 
 function selfUpdateClearTimer() {
@@ -10594,7 +10649,7 @@ function selfUpdateOfficialButtonStyle(primary) {
 }
 
 // ---------------------------------------------------------------------------
-// Full self-update card (used in 更新 pages and official plugins.detail.section)
+// Full self-update card (used in PluginUpdateCenter and official plugins.detail.section)
 // ---------------------------------------------------------------------------
 function PluginSelfUpdateCard(props) {
   const p = props || {}
@@ -10856,6 +10911,24 @@ function PluginSelfUpdateCard(props) {
                 }, copied ? '已复制' : '复制') : null)
             : null),
       )),
+  )
+}
+
+// ---------------------------------------------------------------------------
+// The one shell-owned plugin update page. It is shared by every channel, because
+// all of them run the same dsh-confluence-hub package. Channel update tabs only
+// cover their own runtime (WorkBuddy gateway / CodeArts runtime).
+// ---------------------------------------------------------------------------
+function PluginUpdateCenter(props) {
+  const p = props || {}
+  return h('div', { className: 'wbx-stack', 'data-plugin-update-center': '1' },
+    h('div', { className: 'wbx-page-head' },
+      h('div', { className: 'wbx-page-head-text' },
+        h('h2', { className: 'wbx-page-title' }, '插件更新'),
+        h('p', { className: 'wbx-page-sub' }, '汇流中枢插件本体在所有渠道中共用同一份安装：在这里检查并更新一次，WorkBuddy、CodeArts 与各模型渠道都会一起生效。')),
+      h('div', { className: 'wbx-row' },
+        h(Btn, { mini: true, variant: 'quiet', onClick: () => { if (typeof p.onBack === 'function') p.onBack() } }, '← 返回'))),
+    h(PluginSelfUpdateCard, null),
   )
 }
 
@@ -11876,7 +11949,7 @@ const WORKBUDDY_TABS = [
   { id: 'automation', label: '自动化' },
   { id: 'settings', label: '设置' },
   { id: 'logs', label: '日志' },
-  { id: 'update', label: '更新' },
+  { id: 'update', label: '网关更新' },
 ]
 
 const HUB_SERVICES = {
@@ -11889,7 +11962,7 @@ const HUB_SERVICES = {
       { id: 'models', label: '模型' },
       { id: 'usage', label: '用量' },
       { id: 'automation', label: '自动化' },
-      { id: 'update', label: '更新' },
+      { id: 'update', label: 'CodeArts 更新' },
       { id: 'diagnostics', label: '诊断' },
       { id: 'about', label: '关于' },
     ],
@@ -12059,15 +12132,14 @@ function HubPanel({ ctx }) {
   const channelAttempts = useRef(new Map())
   const directory = useChannelDirectory(ctx)
   const [selectedTabs, setSelectedTabs] = React.useState({})
+  const [pluginView, setPluginView] = React.useState(false)
   const service = HUB_SERVICES[source]
   const tab = selectedTabs[source] || service.tabs[0].id
   const setTab = id => setSelectedTabs(previous => ({ ...previous, [source]: id }))
   const isWorkBuddy = source === 'workbuddy'
   const pluginSu = useSelfUpdate()
   const pluginSuStatus = obj(pluginSu.status)
-  const pluginSuAvailable = pluginSuStatus.updateAvailable === true
-  const pluginSuActive = selfUpdateIsJobActive(pluginSuStatus)
-  const pluginSuVersion = str(pluginSuStatus.latestVersion || obj(pluginSuStatus.lastCheck).latestVersion)
+  const pluginEntry = selfUpdateEntryState(pluginSuStatus)
   const [theme, setTheme] = React.useState(() => detectTheme())
   const [configVersion, setConfigVersion] = React.useState(0)
   /** '' means "follow the gateway's default exit". Shared with 网关. */
@@ -12077,7 +12149,7 @@ function HubPanel({ ctx }) {
   const bodyRef = React.useRef(null)
   React.useEffect(() => {
     if (bodyRef.current) bodyRef.current.scrollTop = 0
-  }, [source, tab])
+  }, [source, tab, pluginView])
 
   // Follow the host theme: a token change (theme switch) or an OS scheme change
   // must re-resolve, otherwise a dark GUI would keep the light palette.
@@ -12127,7 +12199,9 @@ function HubPanel({ ctx }) {
   // 设置 stays reachable while the gateway is offline or logged out: it owns the
   // gateway URL, the launch directory and the password, which are exactly the
   // things a user needs in order to fix an unreachable gateway.
-  if (source === 'codearts') {
+  if (pluginView) {
+    body = h(PluginUpdateCenter, { onBack: () => setPluginView(false) })
+  } else if (source === 'codearts') {
     body = h(CodeArtsModule, { tab, onOpenTab: setTab })
   } else if (tab === 'clients') {
     body = h(SubscriptionClients, { key: source, provider: source, title: service.label })
@@ -12173,7 +12247,7 @@ function HubPanel({ ctx }) {
       h('div', { className: 'wbx-brand' },
         h('div', { className: 'wbx-head-mark' }, h(HubMark, { size: 24 })),
         h('h1', { className: 'wbx-head-title' }, HUB_TITLE)),
-      h(ChannelPicker, { source, onSelect: setSource, directory }),
+      h(ChannelPicker, { source, onSelect: id => { setSource(id); setPluginView(false) }, directory }),
       isWorkBuddy ? h('div', { className: 'wbx-head-side' },
         status.loading && !status.data
           ? h(Pill, { tone: 'idle' }, '连接中')
@@ -12181,41 +12255,37 @@ function HubPanel({ ctx }) {
               gateway.reachable ? (gateway.authenticated ? '在线' : '未登录') : '离线'),
         realmText ? h(Chip, null, realmText) : null,
         accountText ? h(Chip, null, accountText) : null,
-        // A release the user may want is worth one chip in the header; the 更新 tab
-        // carries the detail. Clicking it opens that tab rather than doing anything.
+        // A gateway release the user may want is worth one chip in the header; the
+        // 网关更新 tab carries the detail. It never refers to the plugin package.
         updatePending
           ? h('button', {
               type: 'button',
               className: 'wbx-chip-btn',
-              title: `有新版本 ${updatePending}：打开「更新」页查看发布说明并安装`,
+              title: `有新版本 ${updatePending}：打开「网关更新」页查看发布说明并安装`,
               // A trailing arrow + the word 查看 make it read as a jump, not as a
               // status the user is supposed to interpret.
               onClick: () => setTab('update'),
-            }, `可更新 ${updatePending} →`)
+            }, `网关可更新 ${updatePending} →`)
           : null,
         h(Btn, { mini: true, variant: 'quiet', busy: status.loading, onClick: () => status.reload() }, '刷新'),
       ) : null,
-      // Plugin self-update reminder is shown on EVERY service tab, not just WorkBuddy.
-      pluginSuAvailable || pluginSuActive
-        ? h('button', {
-            type: 'button',
-            className: 'wbx-chip-btn',
-            style: { marginLeft: isWorkBuddy ? 0 : 'auto' },
-            title: pluginSuActive ? '汇流中枢插件正在更新中' : '汇流中枢插件有新版本 ' + pluginSuVersion + '，点击前往更新',
-            onClick: () => {
-              if (!isWorkBuddy) setSource('workbuddy')
-              setTab('update')
-              setTimeout(() => {
-                try {
-                  const el = document.querySelector('[data-self-update-card]')
-                  if (el && el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
-                } catch { /* optional scroll */ }
-              }, 120)
-            },
-          }, pluginSuActive ? '插件更新中…' : '插件可更新 ' + (pluginSuVersion || '') + ' →')
-        : null,
+      // One always-visible entry for the plugin package itself, independent of the
+      // active service. It opens a shell-owned page instead of a channel update tab.
+      h('button', {
+        type: 'button',
+        className: 'wbx-plugin-entry',
+        'data-plugin-update-entry': '1',
+        'data-state': pluginEntry.state,
+        'data-active': pluginView ? 'true' : 'false',
+        'aria-pressed': pluginView ? 'true' : 'false',
+        title: pluginEntry.title,
+        style: { marginLeft: isWorkBuddy ? 0 : 'auto' },
+        onClick: () => setPluginView(true),
+      },
+        h('span', { 'aria-hidden': true, style: { width: 6, height: 6, borderRadius: '50%', background: pluginEntry.tone, flex: '0 0 auto' } }),
+        pluginEntry.text),
     ),
-    h('div', { key: source, className: 'wbx-tabs', role: 'tablist', 'aria-label': service.label, onKeyDown: navigateHubTabs },
+    pluginView ? null : h('div', { key: source, className: 'wbx-tabs', role: 'tablist', 'aria-label': service.label, onKeyDown: navigateHubTabs },
       service.tabs.map(item => h('button', {
         key: item.id,
         type: 'button',
@@ -12227,11 +12297,8 @@ function HubPanel({ ctx }) {
         disabled: isWorkBuddy && !ready && item.id !== tab && item.id !== 'settings' && item.id !== 'overview' && item.id !== 'update',
         onClick: () => setTab(item.id),
       },
-        item.label,
-        item.id === 'update' && pluginSuAvailable
-          ? h('span', { title: '插件本体有新版本可更新', style: { width: 6, height: 6, borderRadius: '50%', background: 'var(--wbx-warn)' } })
-          : null))),
-    h('div', { className: 'wbx-body', ref: bodyRef, role: 'tabpanel', 'aria-label': service.tabs.find(item => item.id === tab)?.label }, body),
+        item.label))),
+    h('div', { className: 'wbx-body', ref: bodyRef, role: 'tabpanel', 'aria-label': pluginView ? '插件更新' : service.tabs.find(item => item.id === tab)?.label }, body),
   )
 }
 

@@ -4,11 +4,12 @@
 //
 // One shared browser store polls Host GET /plugin-update (purely local status,
 // no GitHub requests from polling). It backs every surface:
-//   - PluginSelfUpdateCard        inside 更新 tabs and official detail section
+//   - PluginUpdateCenter          the single shell-owned 插件更新 page for every service
+//   - PluginSelfUpdateCard        inside PluginUpdateCenter and official detail section
 //   - SelfUpdateOfficialBadge     plugins.detail.badge
 //   - SelfUpdateOfficialAction    plugins.detail.actions
 //   - SelfUpdateOfficialSection   plugins.detail.section
-//   - Sidebar dot & header chip   in 08-shell.js
+//   - Sidebar dot & header entry  in 08-shell.js
 // ---------------------------------------------------------------------------
 
 const SELF_UPDATE_PKG_NAME = 'dsh-confluence-hub'
@@ -49,6 +50,42 @@ function selfUpdateIsJobActive(status) {
   const st = obj(status)
   if (st.jobActive === true) return true
   return Boolean(st.job && st.job.active === true)
+}
+
+/** Stable summary for the one global header entry, independent of the active channel. */
+function selfUpdateEntryState(status) {
+  const st = obj(status)
+  const lc = obj(st.lastCheck)
+  const latest = str(st.latestVersion || lc.latestVersion)
+  const current = str(st.currentVersion)
+  if (selfUpdateIsJobActive(st)) {
+    return { state: 'active', text: '插件更新中…', tone: 'var(--wbx-warn)', title: '汇流中枢插件正在更新中，点击查看进度' }
+  }
+  if (st.updateAvailable === true) {
+    return {
+      state: 'available',
+      text: '插件可更新' + (latest ? ' v' + latest : '') + ' →',
+      tone: 'var(--wbx-warn)',
+      title: '汇流中枢插件有新版本' + (latest ? ' ' + latest : '') + '，点击打开插件更新页',
+    }
+  }
+  if (lc.ok === true) {
+    return {
+      state: 'current',
+      text: '插件更新 · 已是最新',
+      tone: 'var(--wbx-ok)',
+      title: '汇流中枢插件已是最新版本' + (current ? ' v' + current : '') + '，点击查看插件更新',
+    }
+  }
+  if (lc.ok === false) {
+    return {
+      state: 'error',
+      text: '插件更新 · 检查失败',
+      tone: 'var(--wbx-bad)',
+      title: '上次检查插件更新失败' + (str(lc.error) ? '：' + str(lc.error) : '') + '，点击打开插件更新页重试',
+    }
+  }
+  return { state: 'idle', text: '插件更新', tone: 'var(--wbx-idle)', title: '打开汇流中枢插件更新页：检查并更新插件本体' }
 }
 
 function selfUpdateClearTimer() {
@@ -324,7 +361,7 @@ function selfUpdateOfficialButtonStyle(primary) {
 }
 
 // ---------------------------------------------------------------------------
-// Full self-update card (used in 更新 pages and official plugins.detail.section)
+// Full self-update card (used in PluginUpdateCenter and official plugins.detail.section)
 // ---------------------------------------------------------------------------
 function PluginSelfUpdateCard(props) {
   const p = props || {}
@@ -586,6 +623,24 @@ function PluginSelfUpdateCard(props) {
                 }, copied ? '已复制' : '复制') : null)
             : null),
       )),
+  )
+}
+
+// ---------------------------------------------------------------------------
+// The one shell-owned plugin update page. It is shared by every channel, because
+// all of them run the same dsh-confluence-hub package. Channel update tabs only
+// cover their own runtime (WorkBuddy gateway / CodeArts runtime).
+// ---------------------------------------------------------------------------
+function PluginUpdateCenter(props) {
+  const p = props || {}
+  return h('div', { className: 'wbx-stack', 'data-plugin-update-center': '1' },
+    h('div', { className: 'wbx-page-head' },
+      h('div', { className: 'wbx-page-head-text' },
+        h('h2', { className: 'wbx-page-title' }, '插件更新'),
+        h('p', { className: 'wbx-page-sub' }, '汇流中枢插件本体在所有渠道中共用同一份安装：在这里检查并更新一次，WorkBuddy、CodeArts 与各模型渠道都会一起生效。')),
+      h('div', { className: 'wbx-row' },
+        h(Btn, { mini: true, variant: 'quiet', onClick: () => { if (typeof p.onBack === 'function') p.onBack() } }, '← 返回'))),
+    h(PluginSelfUpdateCard, null),
   )
 }
 

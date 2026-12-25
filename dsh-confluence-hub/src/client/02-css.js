@@ -564,6 +564,16 @@ const CSS = `
 .wbx-chip-btn{cursor:pointer;font:inherit;font-size:11px;line-height:1.5;border:1px solid color-mix(in srgb,var(--wbx-warn) 42%,var(--wbx-border));background:color-mix(in srgb,var(--wbx-warn) 8%,var(--wbx-surface-card));color:var(--wbx-warn);padding:1px 7px;border-radius:999px;white-space:nowrap}
 .wbx-chip-btn:hover{background:color-mix(in srgb,var(--wbx-warn) 16%,var(--wbx-surface-card))}
 .wbx-chip-btn:focus-visible{outline:2px solid var(--wbx-warn);outline-offset:2px}
+/* The single global plugin-update entry in the header. Neutral at rest so it is
+   always discoverable, tinted only to report an available update or a failure. */
+.wbx-plugin-entry{display:inline-flex;align-items:center;gap:5px;cursor:pointer;font:inherit;font-size:11.5px;line-height:1.5;border:1px solid var(--wbx-border);background:var(--wbx-surface-inset);color:var(--wbx-text-2);padding:2px 9px;border-radius:999px;white-space:nowrap}
+.wbx-plugin-entry:hover{background:var(--wbx-surface-card);border-color:var(--wbx-border-strong);color:var(--wbx-text)}
+.wbx-plugin-entry:focus-visible{outline:2px solid var(--wbx-accent);outline-offset:2px}
+.wbx-plugin-entry[data-state="available"],.wbx-plugin-entry[data-state="active"]{border-color:color-mix(in srgb,var(--wbx-warn) 42%,var(--wbx-border));background:color-mix(in srgb,var(--wbx-warn) 8%,var(--wbx-surface-card));color:var(--wbx-warn);font-weight:600}
+.wbx-plugin-entry[data-state="available"]:hover,.wbx-plugin-entry[data-state="active"]:hover{background:color-mix(in srgb,var(--wbx-warn) 16%,var(--wbx-surface-card))}
+.wbx-plugin-entry[data-state="current"]{border-color:color-mix(in srgb,var(--wbx-ok) 32%,var(--wbx-border));color:var(--wbx-ok)}
+.wbx-plugin-entry[data-state="error"]{border-color:color-mix(in srgb,var(--wbx-bad) 38%,var(--wbx-border));background:color-mix(in srgb,var(--wbx-bad) 7%,var(--wbx-surface-card));color:var(--wbx-bad)}
+.wbx-plugin-entry[data-active="true"]{border-color:color-mix(in srgb,var(--wbx-accent) 55%,var(--wbx-border));background:color-mix(in srgb,var(--wbx-accent) 10%,var(--wbx-surface-card));color:var(--wbx-accent)}
 .wbx-channel{min-width:0}
 .wbx-channel-model{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-width:0;padding:2px 0;white-space:normal;overflow-wrap:anywhere}
 .wbx-channel-compact .wbx-table{min-width:0}
