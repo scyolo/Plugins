@@ -1,0 +1,65 @@
+{
+  "name": "dsh-confluence-hub",
+  "version": "0.9.0",
+  "private": true,
+  "type": "module",
+  "description": "汇流中枢 · 在 DSH 中管理 WorkBuddy 网关、CodeArts、11 个模型渠道、本机客户端和 API 账号。",
+  "peerDependencies": {
+    "@deepseek-ai/dsh-credentials": "^0.2.0-rc.1 || ^0.2.1-rc.1 || ^0.2.2-rc.1 || ^0.3.0-rc.1 || ^0.4.0-alpha.1",
+    "@deepseek-ai/dsh-llm": "^0.2.0-rc.1 || ^0.2.1-rc.1 || ^0.2.2-rc.1 || ^0.3.0-rc.1 || ^0.4.0-alpha.1",
+    "@deepseek-ai/schemastery": "^3.18.4"
+  },
+  "engines": {
+    "dsh": ">=0.3.0"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "lib",
+    "src/client",
+    "scripts",
+    "test/*.mjs",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "node scripts/build-client.mjs",
+    "check": "node scripts/check.mjs",
+    "test": "node scripts/check.mjs --fast",
+    "test:install": "node test/standalone-install.mjs",
+    "release:github": "node scripts/release-github.mjs"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "workbuddy",
+    "workbuddy2api",
+    "gateway",
+    "account-pool",
+    "usage",
+    "automation",
+    "updates"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-locale"
+      ]
+    }
+  }
+}

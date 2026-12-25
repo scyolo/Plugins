@@ -1,0 +1,64 @@
+# 汇流中枢（Confluence Hub）GitHub 自动发布流水线
+# 作者只需要把插件更新推送到 main（子目录 dsh-confluence-hub/）：
+#   1. 若本次推送已把 package.json 的 version 调大（如 0.9.0 -> 0.10.0），直接按该版本发布；
+#   2. 若只推了代码改动、未改 version，则自动递增 patch 版本（提交说明含 [minor] / [major] 时按其递增）。
+# 流水线会构建 client.js、运行 check.mjs --fast 门禁、打出 .tgz / .zip、更新根目录 market-index.json
+# 与 releases/SHA256SUMS.txt，先推送提交 C1（版本提交）再推送提交 C2（索引指向 C1 的固定 commit SHA），
+# 最后在 tag confluence-hub-v<version> 上创建 GitHub Release 并上传 .tgz 与 .zip 资产。
+# 安装方式无关：Release .tgz 安装、Git 固定提交安装都能通过插件内「一键更新」或官方「发现」页升级。
+
+name: Confluence Hub Release
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - dsh-confluence-hub/**
+      - .github/workflows/confluence-hub-release.yml
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: 版本递增方式（auto=已手动升版本则沿用，否则递增）
+        required: true
+        default: auto
+        type: choice
+        options:
+          - auto
+          - patch
+          - minor
+          - major
+
+permissions:
+  contents: write
+
+concurrency:
+  group: confluence-hub-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Build, verify, publish Release and market index
+        working-directory: dsh-confluence-hub
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+          BUMP_MODE: ${{ inputs.bump || 'auto' }}
+          REPO_SLUG: ${{ github.repository }}
+        run: node scripts/release-github.mjs --repo "$REPO_SLUG" --branch main --bump "$BUMP_MODE"
