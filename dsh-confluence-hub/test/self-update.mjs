@@ -14,6 +14,10 @@ import {
 
 const COMMIT_A = 'a'.repeat(40)
 const COMMIT_B = 'b'.repeat(40)
+// Platform-portable link specs: path.resolve() leaves an absolute POSIX path untouched,
+// while a Windows drive path would be treated as relative on Linux/macOS runners.
+const LOCAL_LINK = process.platform === 'win32' ? 'link:D:/local/dsh-confluence-hub' : 'link:/local/dsh-confluence-hub'
+const OLD_LINK = process.platform === 'win32' ? 'link:D:/old' : 'link:/old'
 const tempDirs = []
 let passed = 0
 
@@ -95,7 +99,7 @@ function makeFetchRouter(routes) {
 function makeManager(overrides = {}) {
   const calls = []
   const state = {
-    spec: overrides.initialSpec !== undefined ? overrides.initialSpec : 'link:D:/local/dsh-confluence-hub',
+    spec: overrides.initialSpec !== undefined ? overrides.initialSpec : LOCAL_LINK,
     enabled: overrides.enabled ?? true,
     installed: true,
   }
@@ -253,7 +257,7 @@ await testAsync('check reports a clean error when both index and raw package.jso
 // --- install flows ----------------------------------------------------------
 
 await testAsync('HMR link install upgrades via Release tarball and preserves enabled state', async () => {
-  const manager = makeManager({ initialSpec: 'link:D:/local/dsh-confluence-hub', enabled: false })
+  const manager = makeManager({ initialSpec: LOCAL_LINK, enabled: false })
   const { updater } = makeUpdater({ manager })
   await updater.check({ force: true })
   const pre = await updater.preflightInstall({ method: 'auto' })
@@ -275,7 +279,7 @@ await testAsync('HMR link install upgrades via Release tarball and preserves ena
 })
 
 await testAsync('failed install rolls back to previous spec and reports restored=true', async () => {
-  const previous = 'link:D:/local/dsh-confluence-hub'
+  const previous = LOCAL_LINK
   const manager = makeManager({
     initialSpec: previous,
     installBehavior: [
@@ -305,7 +309,7 @@ await testAsync('failed install rolls back to previous spec and reports restored
 
 await testAsync('auto mode falls back from failing tarball to git commit spec', async () => {
   const manager = makeManager({
-    initialSpec: 'link:D:/local/dsh-confluence-hub',
+    initialSpec: LOCAL_LINK,
     installBehavior: [
       { fail: true, diagnostic: 'tarball 404' },
       { application: 'applied' },
@@ -320,12 +324,12 @@ await testAsync('auto mode falls back from failing tarball to git commit spec', 
   const installCalls = manager.calls.filter(c => c.op === 'installBundle')
   assert.match(installCalls[0].spec, /\.tgz$/)
   // After tarball fails it restores previousSpec first, then runs the git fallback step.
-  assert.equal(installCalls[1].spec, 'link:D:/local/dsh-confluence-hub')
+  assert.equal(installCalls[1].spec, LOCAL_LINK)
   assert.match(installCalls[installCalls.length - 1].spec, new RegExp(COMMIT_B))
 })
 
 await testAsync('non-HMR profile uses direct installBundle replacement without removeBundle', async () => {
-  const manager = makeManager({ initialSpec: 'link:D:/local/dsh-confluence-hub', hmr: false })
+  const manager = makeManager({ initialSpec: LOCAL_LINK, hmr: false })
   const { updater } = makeUpdater({ manager, hmr: false })
   await updater.check({ force: true })
   const pre = await updater.preflightInstall({ method: 'tarball' })
@@ -409,7 +413,7 @@ await testAsync('reconcile reinstalls previousSpec once when interrupted between
     version: 1,
     autoCheck: true,
     lastCheck: null,
-    job: { id: 'pu-crash2', fromVersion: '0.8.0', toVersion: '0.9.0', previousSpec: 'link:D:/old', stage: 'installing', startedAt: Date.now(), enabled: true },
+    job: { id: 'pu-crash2', fromVersion: '0.8.0', toVersion: '0.9.0', previousSpec: OLD_LINK, stage: 'installing', startedAt: Date.now(), enabled: true },
   }))
   const manager = makeManager({ initialSpec: null, profileDir })
   manager.calls.length = 0
@@ -418,7 +422,7 @@ await testAsync('reconcile reinstalls previousSpec once when interrupted between
   assert.equal(updater.status().job.stage, 'done')
   assert.equal(updater.status().job.recovered, true)
   assert.equal(manager.calls.filter(c => c.op === 'installBundle').length, 1)
-  assert.equal(manager.calls.find(c => c.op === 'installBundle').spec, 'link:D:/old')
+  assert.equal(manager.calls.find(c => c.op === 'installBundle').spec, OLD_LINK)
 })
 
 test('preferences persist and survive a fresh instance', () => {
