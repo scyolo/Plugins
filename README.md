@@ -9,6 +9,7 @@
 | dsh-codearts-hub | 0.4.0 | DeepSeek Harness 左侧栏的 CodeArts 中枢控制台（总览 / 账号 / 模型 / 用量 / 自动化 / 设置 / 日志 / 更新），管理华为云 CodeArts 账号池：凭证 / 续期链 / 权益三个期限、自动续期保活、模型路由与推理档位、用量统计、定时作业 | [使用说明](dsh-codearts-hub/) · [下载 ZIP](releases/dsh-codearts-hub-0.4.0.zip) |
 | dsh-confluence-hub | 0.9.2 | 汇流中枢（原 WorkBuddy 中枢）：统一管理 WorkBuddy 网关、CodeArts、多渠道模型账号与本机客户端，支持面板内一键自更新与 DSH 发现页更新 | [使用说明](dsh-confluence-hub/) · [下载 ZIP](releases/dsh-confluence-hub-0.9.2.zip) |
 | magpie-plugin-suite | 1.1.1 | Magpie 工作台，支持九站接入、七站独立面板授权与签到、额度查询、Responses 滚动归档、Codex 原生压缩、会话统计和模型指纹检测 | [使用说明](magpie-plugin-suite/) · [下载 ZIP](https://github.com/scyolo/Plugins/releases/download/magpie-suite-v1.1.1/magpie-plugin-suite-1.1.1.zip) |
+| dsh-pet | 0.4.14-prism.1 | 住在 DeepSeek Harness 里的桌面宠物：一百余个透明动画，可多开、能上桌面；集成 Obsidian Prism 像素伙伴（经典双宠 / 迷你蟹 / 四宠 / 单宠），支持点击 / 键盘互动、拖拽堆叠与会话状态联动 | [使用说明](dsh-pet/) · [下载 ZIP](releases/dsh-pet-0.4.14-prism.1.zip) |
 
 ## 安装打包插件
 

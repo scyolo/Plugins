@@ -1,0 +1,22 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "allowImportingTsExtensions": true,
+    "allowJs": true,
+    "checkJs": false,
+    "jsx": "react-jsx",
+    "strict": true,
+    "skipLibCheck": true,
+    "noEmit": true
+  },
+  "files": [
+    "src/client/prism/preferences.ts",
+    "src/client/prism/stage.ts",
+    "src/client/prism/settings-card.tsx",
+    "src/client/prism/wallpaper-panel.ts",
+    "src/client/prism/rig.cjs"
+  ]
+}

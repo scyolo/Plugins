@@ -1,0 +1,31 @@
+{
+  "scale": 1,
+  "alwaysOnTop": true,
+  "fps": 60,
+  "idleFps": 24,
+  "powerSaver": false,
+  "gaze": true,
+  "blendSeconds": 0.22,
+  "idleInterval": [11, 23],
+  "sleepyAfter": [60, 120],
+  "sleepAfter": [180, 300],
+  "reminderSeconds": 0,
+  "fallGravity": 2300,
+  "springs": {
+    "ear": {"stiffness": 122, "damping": 14, "gravity": 0.55},
+    "tail": {"stiffness": 98, "damping": 12, "gravity": 0.4},
+    "scarf": {"stiffness": 92, "damping": 13, "gravity": 1},
+    "pompom": {"stiffness": 156, "damping": 15, "gravity": 0.3}
+  },
+  "idleActions": {
+    "look_around": {"weight": 14, "cooldown": 28},
+    "head_tilt": {"weight": 17, "cooldown": 24},
+    "paw_wave": {"weight": 12, "cooldown": 34},
+    "scratch_ear": {"weight": 8, "cooldown": 48},
+    "shake_body": {"weight": 4, "cooldown": 68},
+    "sneeze": {"weight": 3, "cooldown": 80},
+    "stretch": {"weight": 8, "cooldown": 46},
+    "chase_tail": {"weight": 1, "cooldown": 150},
+    "sit_pretty": {"weight": 8, "cooldown": 44}
+  }
+}

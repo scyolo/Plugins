@@ -1,0 +1,407 @@
+{
+  "idle_breathe": {
+    "duration": 2.5,
+    "loop": true,
+    "trigger": "常驻，周期在 2.2 至 2.8 秒间变化",
+    "weight": 1,
+    "cooldown": 0,
+    "interruptible": true,
+    "category": "overlay"
+  },
+  "blink": {
+    "duration": 0.24,
+    "loop": false,
+    "trigger": "随机眨眼，连眨概率 15%",
+    "weight": 1,
+    "cooldown": 2.8,
+    "interruptible": true,
+    "category": "overlay"
+  },
+  "gaze_wander": {
+    "duration": 3.5,
+    "loop": true,
+    "trigger": "自由张望",
+    "weight": 1,
+    "cooldown": 3,
+    "interruptible": true,
+    "category": "overlay"
+  },
+  "ear_twitch": {
+    "duration": 0.56,
+    "loop": false,
+    "trigger": "随机单耳抖动",
+    "weight": 1,
+    "cooldown": 4,
+    "interruptible": true,
+    "category": "overlay"
+  },
+  "tail_idle": {
+    "duration": 3.4,
+    "loop": true,
+    "trigger": "随情绪改变摆幅",
+    "weight": 1,
+    "cooldown": 0,
+    "interruptible": true,
+    "category": "overlay"
+  },
+  "weight_shift": {
+    "duration": 2.8,
+    "loop": false,
+    "trigger": "8 至 15 秒换重心",
+    "weight": 1,
+    "cooldown": 8,
+    "interruptible": true,
+    "category": "overlay"
+  },
+  "look_around": {
+    "duration": 2.5,
+    "loop": false,
+    "trigger": "空闲张望",
+    "weight": 14,
+    "cooldown": 28,
+    "interruptible": true,
+    "category": "idle_random"
+  },
+  "head_tilt": {
+    "duration": 2,
+    "loop": false,
+    "trigger": "空闲歪头",
+    "weight": 17,
+    "cooldown": 24,
+    "interruptible": true,
+    "category": "idle_random"
+  },
+  "paw_wave": {
+    "duration": 1.8,
+    "loop": false,
+    "trigger": "向用户挥爪",
+    "weight": 12,
+    "cooldown": 34,
+    "interruptible": true,
+    "category": "idle_random"
+  },
+  "scratch_ear": {
+    "duration": 2.2,
+    "loop": false,
+    "trigger": "挠耳",
+    "weight": 8,
+    "cooldown": 48,
+    "interruptible": true,
+    "category": "idle_random"
+  },
+  "shake_body": {
+    "duration": 1.6,
+    "loop": false,
+    "trigger": "甩毛",
+    "weight": 4,
+    "cooldown": 68,
+    "interruptible": true,
+    "category": "idle_random"
+  },
+  "sneeze": {
+    "duration": 1.8,
+    "loop": false,
+    "trigger": "喷嚏",
+    "weight": 3,
+    "cooldown": 80,
+    "interruptible": true,
+    "category": "idle_random"
+  },
+  "stretch": {
+    "duration": 2.5,
+    "loop": false,
+    "trigger": "伸懒腰",
+    "weight": 8,
+    "cooldown": 46,
+    "interruptible": true,
+    "category": "idle_random"
+  },
+  "chase_tail": {
+    "duration": 3,
+    "loop": false,
+    "trigger": "追尾巴",
+    "weight": 1,
+    "cooldown": 150,
+    "interruptible": true,
+    "category": "idle_random"
+  },
+  "sit_pretty": {
+    "duration": 2,
+    "loop": false,
+    "trigger": "双爪拜拜",
+    "weight": 8,
+    "cooldown": 44,
+    "interruptible": true,
+    "category": "idle_random"
+  },
+  "pet_head": {
+    "duration": 1.7,
+    "loop": false,
+    "trigger": "摸头",
+    "weight": 1,
+    "cooldown": 0,
+    "interruptible": true,
+    "category": "click_reaction"
+  },
+  "tap_body": {
+    "duration": 1.1,
+    "loop": false,
+    "trigger": "点身体",
+    "weight": 1,
+    "cooldown": 0,
+    "interruptible": true,
+    "category": "click_reaction"
+  },
+  "high_five": {
+    "duration": 1.55,
+    "loop": false,
+    "trigger": "击掌",
+    "weight": 1,
+    "cooldown": 0,
+    "interruptible": true,
+    "category": "click_reaction"
+  },
+  "whale_badge": {
+    "duration": 2.35,
+    "loop": false,
+    "trigger": "点鲸鱼徽章",
+    "weight": 1,
+    "cooldown": 0,
+    "interruptible": true,
+    "category": "click_reaction"
+  },
+  "shy": {
+    "duration": 1.7,
+    "loop": false,
+    "trigger": "第三次快速点击",
+    "weight": 1,
+    "cooldown": 0,
+    "interruptible": true,
+    "category": "click_reaction"
+  },
+  "pout": {
+    "duration": 1.9,
+    "loop": false,
+    "trigger": "第五次快速点击",
+    "weight": 1,
+    "cooldown": 0,
+    "interruptible": true,
+    "category": "click_reaction"
+  },
+  "sniff": {
+    "duration": 1.85,
+    "loop": false,
+    "trigger": "指针停留",
+    "weight": 1,
+    "cooldown": 12,
+    "interruptible": true,
+    "category": "click_reaction"
+  },
+  "double_jump": {
+    "duration": 1.36,
+    "loop": false,
+    "trigger": "双击",
+    "weight": 1,
+    "cooldown": 0,
+    "interruptible": true,
+    "category": "click_reaction"
+  },
+  "wake": {
+    "duration": 1.5,
+    "loop": false,
+    "trigger": "靠近或点醒",
+    "weight": 1,
+    "cooldown": 0,
+    "interruptible": false,
+    "category": "click_reaction"
+  },
+  "lick_nose": {
+    "duration": 1.15,
+    "loop": false,
+    "trigger": "舔鼻或表情调用",
+    "weight": 1,
+    "cooldown": 0,
+    "interruptible": true,
+    "category": "click_reaction"
+  },
+  "drag": {
+    "duration": 1.4,
+    "loop": true,
+    "trigger": "拖拽悬空",
+    "weight": 1,
+    "cooldown": 0,
+    "interruptible": true,
+    "category": "drag"
+  },
+  "dizzy": {
+    "duration": 0.9,
+    "loop": true,
+    "trigger": "快速甩动",
+    "weight": 1,
+    "cooldown": 0,
+    "interruptible": true,
+    "category": "drag"
+  },
+  "drop": {
+    "duration": 0.5,
+    "loop": true,
+    "trigger": "松开后重力下落",
+    "weight": 1,
+    "cooldown": 0,
+    "interruptible": false,
+    "category": "drag"
+  },
+  "land": {
+    "duration": 1.1,
+    "loop": false,
+    "trigger": "触地回弹",
+    "weight": 1,
+    "cooldown": 0,
+    "interruptible": false,
+    "category": "drag"
+  },
+  "walk": {
+    "duration": 0.72,
+    "loop": true,
+    "trigger": "菜单散步",
+    "weight": 1,
+    "cooldown": 0,
+    "interruptible": true,
+    "category": "locomotion"
+  },
+  "hop": {
+    "duration": 0.92,
+    "loop": false,
+    "trigger": "短距离跳跃",
+    "weight": 1,
+    "cooldown": 0,
+    "interruptible": true,
+    "category": "locomotion"
+  },
+  "return_home": {
+    "duration": 0.96,
+    "loop": true,
+    "trigger": "回家或困倦前返程",
+    "weight": 1,
+    "cooldown": 0,
+    "interruptible": true,
+    "category": "locomotion"
+  },
+  "hover": {
+    "duration": 2,
+    "loop": true,
+    "trigger": "鼠标靠近",
+    "weight": 1,
+    "cooldown": 1,
+    "interruptible": true,
+    "category": "attention"
+  },
+  "happy": {
+    "duration": 1.55,
+    "loop": false,
+    "trigger": "开心反馈",
+    "weight": 1,
+    "cooldown": 0,
+    "interruptible": true,
+    "category": "emotion"
+  },
+  "thinking": {
+    "duration": 2.6,
+    "loop": true,
+    "trigger": "思考",
+    "weight": 1,
+    "cooldown": 0,
+    "interruptible": true,
+    "category": "emotion"
+  },
+  "listening": {
+    "duration": 2.5,
+    "loop": true,
+    "trigger": "倾听",
+    "weight": 1,
+    "cooldown": 0,
+    "interruptible": true,
+    "category": "emotion"
+  },
+  "speaking": {
+    "duration": 1.6,
+    "loop": true,
+    "trigger": "语音幅度 0 至 1",
+    "weight": 1,
+    "cooldown": 0,
+    "interruptible": true,
+    "category": "emotion"
+  },
+  "working": {
+    "duration": 2.4,
+    "loop": true,
+    "trigger": "工作或打字",
+    "weight": 1,
+    "cooldown": 0,
+    "interruptible": true,
+    "category": "emotion"
+  },
+  "success": {
+    "duration": 2,
+    "loop": false,
+    "trigger": "成功",
+    "weight": 1,
+    "cooldown": 0,
+    "interruptible": false,
+    "category": "emotion"
+  },
+  "error": {
+    "duration": 2.25,
+    "loop": false,
+    "trigger": "错误或疑惑",
+    "weight": 1,
+    "cooldown": 0,
+    "interruptible": true,
+    "category": "emotion"
+  },
+  "sad": {
+    "duration": 3.2,
+    "loop": true,
+    "trigger": "低电量或难过",
+    "weight": 1,
+    "cooldown": 0,
+    "interruptible": true,
+    "category": "emotion"
+  },
+  "sleepy": {
+    "duration": 4.2,
+    "loop": true,
+    "trigger": "静置 60 至 120 秒",
+    "weight": 1,
+    "cooldown": 0,
+    "interruptible": true,
+    "category": "sleep"
+  },
+  "curl_up": {
+    "duration": 2.25,
+    "loop": false,
+    "trigger": "伸出前爪，趴下入睡",
+    "weight": 1,
+    "cooldown": 0,
+    "interruptible": true,
+    "category": "sleep"
+  },
+  "sleep": {
+    "duration": 4.5,
+    "loop": true,
+    "trigger": "静置 180 至 300 秒",
+    "weight": 1,
+    "cooldown": 0,
+    "interruptible": true,
+    "category": "sleep"
+  },
+  "reminder": {
+    "duration": 2.4,
+    "loop": false,
+    "trigger": "定时提醒或消息通知",
+    "weight": 1,
+    "cooldown": 30,
+    "interruptible": true,
+    "category": "reminder"
+  }
+}
