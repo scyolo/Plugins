@@ -239,6 +239,20 @@ test('拖拽、抛掷积分点击和呼出宿主快捷键优先，不额外播�
   assert.equal(counts().reveals, 2);
 });
 
+test('斜趴时覆盖耳尖和卷尾，睡稳后释放帽球上方的空白', () => {
+  const { pet, runTimer } = fixture();
+  pet.updateBichonHitRect('curl_up');
+  const sittingTop = pet.hitRect.y;
+  pet.updateBichonHitRect('sleep');
+  assert.equal(pet.hitRect.y, sittingTop);
+  runTimer();
+  const { x, y, w } = pet.hitRect;
+  assert.ok(x <= 0.283 * pet.size && x + w >= 0.726 * pet.size);
+  assert.ok(y > sittingTop && y <= pet.bottomPad + 0.41 * pet.height);
+  pet.updateBichonHitRect('wake');
+  assert.equal(pet.hitRect.y, sittingTop);
+});
+
 test('睡眠点击保持一次唤醒请求与当前帧挤压，不提前播放其他反应', () => {
   const { pet, clickAt, played, requested, counts } = fixture();
   pet.sleeping = true;

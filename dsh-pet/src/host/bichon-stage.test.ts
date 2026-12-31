@@ -118,10 +118,7 @@ type FootName = (typeof FEET)[number];
 type Foot = { x: number; y: number; z: number; width: number; screenX: number };
 type Pose = { feet: Record<FootName, Foot>; joints: number[]; stand: number };
 
-async function sampleWalk(name: 'walk' | 'return_home') {
-  const { stage, tick, model } = await setup();
-  const body = model.getObjectByName('Seated_body');
-  assert.ok(body?.isSkinnedMesh, '缺少躯干蒙皮');
+function footVertices(body: any) {
   const bones: any[] = body.skeleton.bones;
   const skin = body.geometry.attributes;
   const vertices = Object.fromEntries(FEET.map((foot) => [foot, [] as number[]])) as Record<FootName, number[]>;
@@ -131,6 +128,51 @@ async function sampleWalk(name: 'walk' | 'return_home') {
       if (vertices[foot] && skin.skinWeight.array[i * 4 + part] > 0.5) vertices[foot].push(i);
     }
   }
+  return vertices;
+}
+
+test('斜趴呼吸时脸颊靠在两只前爪上，肩背在头后可见', async () => {
+  const { stage, tick, model } = await setup();
+  const body = model.getObjectByName('Seated_body');
+  const face = model.getObjectByName('Cloud_coat');
+  const paws = footVertices(body);
+  const point = new engine.Vector3();
+  stage.play('睡觉-循环', false);
+  for (let step = 0; step <= 60; step++) {
+    tick(step ? (stage.clips.sleep.duration * 1000) / 60 : 0);
+    if (step % 15 !== 0) continue;
+    model.updateMatrixWorld(true);
+    // 取实际蒙皮下缘，按水平距离比较掌面，避免把远处的前腿当作支撑。
+    const chin: { x: number; y: number; z: number }[] = [];
+    for (let i = 0; i < face.geometry.attributes.position.count; i++) {
+      face.getVertexPosition(i, point);
+      if (point.y < 0.09) chin.push(point.clone());
+    }
+    for (const paw of ['paw_L', 'paw_R'] as const) {
+      let contacts = 0;
+      let floor = Infinity;
+      for (const index of paws[paw]) {
+        body.getVertexPosition(index, point);
+        floor = Math.min(floor, point.y);
+        if (point.y < 0.06) continue;
+        if (chin.some((p) => p.y <= point.y && Math.hypot(p.x - point.x, p.z - point.z) < 0.012)) contacts++;
+      }
+      assert.ok(contacts > 15, paw + ' 托住脸颊的面积不足');
+      assert.ok(Math.abs(floor) < 0.002, paw + ' 未贴地');
+    }
+    const head = model.getObjectByName('head').getWorldPosition(point).x;
+    const hips = model.getObjectByName('hips').getWorldPosition(point).x;
+    assert.ok(Math.abs(hips - head) > 0.14, '头部遮住了整个躯干');
+  }
+  stage.dispose();
+});
+
+async function sampleWalk(name: 'walk' | 'return_home') {
+  const { stage, tick, model } = await setup();
+  const body = model.getObjectByName('Seated_body');
+  assert.ok(body?.isSkinnedMesh, '缺少躯干蒙皮');
+  const vertices = footVertices(body);
+  const bones: any[] = body.skeleton.bones;
   const joints = JOINTS.map((name) => bones.find((bone) => bone.name === name));
   const rest = joints.map((bone) => bone.quaternion.clone());
   const stand = body.morphTargetDictionary?.stand;

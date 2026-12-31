@@ -17,7 +17,9 @@ const BICHON_DEFAULT_CLICK_POOL = [
 const bichonRect = (x, width, top, bottom) => ({ x, y: top, width, height: bottom - top });
 const BICHON_STATIC_HIT_RECT = bichonRect(0.308, 0.384, 50 / 360, 0.944);
 const BICHON_WALK_HIT_RECT = bichonRect(0.252, 0.496, 50 / 360, 0.96);
-const BICHON_SLEEP_HIT_RECT = bichonRect(0.3125, 0.396, 50 / 360, 0.965);
+// 斜趴时从耳尖到卷尾约占画布 x=0.282～0.726。入睡和起身还要覆盖坐姿的帽球。
+const BICHON_SLEEP_TRANSITION_RECT = bichonRect(0.275, 0.46, 50 / 360, 0.965);
+const BICHON_SLEEP_HIT_RECT = bichonRect(0.275, 0.46, 0.38, 0.965);
 const BICHON_JUMP_HIT_RECT = bichonRect(0.255, 0.49, 0.075, 0.96);
 const BICHON_HAPPY_HIT_RECT = bichonRect(0.255, 0.49, 0.07, 0.96);
 const BICHON_SUCCESS_HIT_RECT = bichonRect(0.255, 0.49, 0.02, 0.96);
@@ -29,8 +31,8 @@ const BICHON_HIT_RECTS = {
   walk: BICHON_WALK_HIT_RECT,
   return_home: BICHON_WALK_HIT_RECT,
   sleep: BICHON_SLEEP_HIT_RECT,
-  curl_up: BICHON_SLEEP_HIT_RECT,
-  wake: BICHON_SLEEP_HIT_RECT,
+  curl_up: BICHON_SLEEP_TRANSITION_RECT,
+  wake: BICHON_SLEEP_TRANSITION_RECT,
   reminder: BICHON_REMINDER_HIT_RECT,
   chase_tail: BICHON_CHASE_HIT_RECT,
   dizzy: BICHON_DIZZY_HIT_RECT,
